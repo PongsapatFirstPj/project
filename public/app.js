@@ -1233,3 +1233,9 @@ async function fetchWithRetry(url, options, maxRetries = null) {
       }
       
       return response;
+    } catch (error) {
+      console.error(`[fetchWithRetry] Failed after ${retryCount + 1} attempts:`, error);
+      throw error;
+    }
+  }
+}
