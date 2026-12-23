@@ -1,12 +1,11 @@
+const loginScreen = document.querySelector('#login-screen');
 const coursesScreen = document.querySelector('#courses-screen');
 const loginForm = document.querySelector('#login-form');
 const loginButton = document.querySelector('#login-button');
 const loginMessage = document.querySelector('#login-message');
 const coursesContent = document.querySelector('#courses-content');
-const coursesRefreshStatus = document.querySelector('#courses-refresh-status');
 const courseScreen = document.querySelector('#course-screen');
 const courseItemsContent = document.querySelector('#course-items-content');
-const courseItemsRefreshStatus = document.querySelector('#course-items-refresh-status');
 const previewModal = document.querySelector('#preview-modal');
 const previewModalContent = document.querySelector('#preview-modal-content');
 const previewModalEndpoint = document.querySelector('#preview-modal-endpoint');
@@ -44,12 +43,9 @@ reviewDelayInput.value = '3';
 reviewDelayInput.style.cssText = 'width:84px;min-height:36px;padding:0 8px;';
 reviewDelayLabel.append(reviewDelayInput);
 document.querySelector('.course-page-actions').prepend(reviewDelayLabel);
-const learnerGreeting = document.querySelector('#learner-greeting');
 const stopAllCourseButton = document.querySelector('#stop-all-course-btn');
 const courseBatchStatus = document.querySelector('#course-batch-status');
 const runAllCoursesButton = document.querySelector('#run-all-courses-btn');
-const runParallelCoursesButton = document.querySelector('#run-parallel-courses-btn');
-const skipCurrentCourseButton = document.querySelector('#skip-current-course-btn');
 const stopAllCoursesButton = document.querySelector('#stop-all-courses-btn');
 const allCoursesBatchStatus = document.querySelector('#all-courses-batch-status');
 const coursesHeadingActions = document.querySelector('.courses-heading-actions');
@@ -59,27 +55,20 @@ const accountsMessage = document.querySelector('#accounts-message');
 const accountSingleForm = document.querySelector('#account-single-form');
 const accountBulkForm = document.querySelector('#account-bulk-form');
 let previewReturnFocus = null;
-let isCourseItemsRefreshing = false;
 const AUTH_KEY = 'e-ed.auth';
-const COURSES_CACHE_KEY = 'e-ed.courses';
-const COURSE_ITEMS_CACHE_KEY = 'e-ed.courseItems';
 const ACCOUNTS_BACKUP_KEY = 'e-ed.accounts.backup';
 const QUIZ_SOLUTIONS_KEY = 'e-ed.quizSolutions';
 let savedAuth = null;
-let activeLearnerFullName = null;
-
-// Progress cache for course progress data
-const progressCache = new Map();
 try {
   const storedAuth = JSON.parse(sessionStorage.getItem(AUTH_KEY) || 'null');
   if (storedAuth && typeof storedAuth.username === 'string' && typeof storedAuth.token === 'string') savedAuth = storedAuth;
-// } catch {}
+} catch {}
 
 // === Render Persistence: localStorage backup for accounts & quiz solutions ===
 function backupAccountsToLocalStorage(accounts) {
   try {
     localStorage.setItem(ACCOUNTS_BACKUP_KEY, JSON.stringify(accounts));
-   } catch {}
+  } catch {}
 }
 function loadAccountsFromLocalStorage() {
   try {
@@ -92,201 +81,35 @@ function backupQuizSolutionToLocalStorage(itemid, ansJson, courseid) {
     const existing = JSON.parse(localStorage.getItem(QUIZ_SOLUTIONS_KEY) || '{}');
     existing[String(itemid)] = { ansJson, courseid, savedAt: Date.now() };
     localStorage.setItem(QUIZ_SOLUTIONS_KEY, JSON.stringify(existing));
-   } catch {}
-}
-
-// === Video classification and badge helpers (self-contained) ===
-
-// Helper: check if a single lesson is upstream-complete
-function isLessonUpstreamComplete(lesson) {
-  if (!lesson || typeof lesson !== 'object') return false;
-  const percent = Number(lesson.percent ?? lesson.view_percent);
-  const isRead = lesson.is_read === 'Y' || lesson.is_read === true;
-  const viewSuccess = lesson.view_success === 'Y' || lesson.view_success === true;
-  const itemComplete = lesson.item_complete === 'Y' || lesson.item_complete === true;
-  const progress = Number(lesson.progress);
-  return (Number.isFinite(percent) && percent >= 100) || isRead || viewSuccess || itemComplete || (Number.isFinite(progress) && progress >= 100);
-}
-
-// Helper: count only upstream-complete lessons from an array
-function countUpstreamCompleteLessons(lessons) {
-  if (!Array.isArray(lessons)) return 0;
-  return lessons.filter(isLessonUpstreamComplete).length;
-}
-
-// Helper: format standardized green completion badge
-// Returns null if not yet complete (unloaded/incomplete counts).
-// Single item: (100%). Multi-part: (completed/total) — never a bare badge.
-function formatCompletionBadge(isVideo, completed, total) {
-  const hasValidCounts = Number.isFinite(completed) && Number.isFinite(total) && total > 0;
-  if (!hasValidCounts || completed < total) return null;
-  if (total === 1) return isVideo ? '✓ ดูครบแล้ว (100%)' : '✓ อ่านแล้ว (100%)';
-  return isVideo ? `✓ ดูครบแล้ว (${completed}/${total})` : `✓ อ่านแล้ว (${completed}/${total})`;
-}
-
-// Helper: format pending action label for incomplete rows
-function formatIncompleteLessonLabel(isVideo, completed, total) {
-  const hasValidCounts = Number.isFinite(completed) && Number.isFinite(total) && total > 0;
-  if (hasValidCounts) {
-    return isVideo ? `ดูคลิป (${completed}/${total})` : `อ่านเนื้อหา (${completed}/${total})`;
-  }
-  return isVideo ? 'ดูคลิป' : 'อ่านเนื้อหา';
-}
-
-// Helper: return only incomplete lessons with their original 1-based indexes
-function incompleteLessonEntries(lessons) {
-  if (!Array.isArray(lessons)) return [];
-  return lessons
-    .map((lesson, idx) => ({ lesson, idx: idx + 1 }))
-    .filter((entry) => !isLessonUpstreamComplete(entry.lesson));
-}
-
-function isVideoLink(lessonLink) {
-  if (!lessonLink) return false;
-  if (typeof lessonLink === 'object') {
-    if (Number(lessonLink.duration || 0) > 0) return true;
-    if (String(lessonLink.type || '').toLowerCase() === 'video') return true;
-    const isVideoFlag = String(lessonLink.is_video ?? '').toLowerCase();
-    if (isVideoFlag === 'y' || isVideoFlag === 'true' || lessonLink.is_video === true) return true;
-    const link = lessonLink.lesson_link || lessonLink.href || lessonLink.url || '';
-    if (link && isVideoLink(String(link))) return true;
-    const titleText = String(lessonLink.title || lessonLink.name || lessonLink.lesson_title || '');
-    return /คลิป|วิดีโอ|vdo|video|youtube|youtu\.be|\.mp4|\.webm|\.m3u8|stream|vimeo/i.test(titleText);
-  }
-  const url = String(lessonLink).toLowerCase();
-  return /youtube\.com|youtu\.be/.test(url) ||
-    /\.(mp4|webm|ogg|m3u8|mpd|flv|avi|mov)(\?|#|$)/i.test(url) ||
-    /stream/i.test(url) ||
-    /video|vdo|vimeo|คลิป|วิดีโอ/i.test(url);
-}
-
-// Robust video detection for a rendered course row. True when ANY holds:
-//  1. Action button says ดูคลิป/ดูทั้งหมด/กำลังดู/ดูครบแล้ว (not อ่านแล้ว/เริ่มทำ/คะแนน),
-//     carries the unit-item-video class, or dataset marks it as video.
-//  2. Any loaded sub-lesson or the item metadata indicates video
-//     (duration > 0, type === 'video', is_video flag, video lesson_link).
-//  3. Title/URL matches คลิป|วิดีโอ|VDO|video|youtube|.mp4|.webm|.m3u8.
-//  4. Button text includes "ดูคลิป" or "คลิป (" (generic video indicator)
-//  5. Lessons have full_time > 0 or duration > 0 (generic video indicator)
-// Quiz rows (row.isQuiz / item_type 'Q') are never videos.
-function isVideoItem(row) {
-  if (!row || typeof row !== 'object') return false;
-  if (row.isQuiz === true) return false;
-  const itemData = row.itemData && typeof row.itemData === 'object' ? row.itemData : null;
-  if (itemData && String(itemData.item_type || '').toUpperCase() === 'Q') return false;
-
-  // 1. Loaded sub-lessons are authoritative: a non-empty lessons array decides
-  //    outright (stale button text/class and title words must not re-route
-  //    duration-0 reading items like เนื้อหา (2) into the Phase 2 video queue).
-  //    Only strong item metadata (duration/type/is_video) may still qualify.
-  if (Array.isArray(row.lessons) && row.lessons.length > 0) {
-    if (row.lessons.some((lesson) => isVideoLink(lesson))) return true;
-    if (itemData) {
-      const videoFlag = String(itemData.is_video ?? '').toLowerCase();
-      if (Number(itemData.duration || 0) > 0
-        || String(itemData.type || '').toLowerCase() === 'video'
-        || videoFlag === 'y' || videoFlag === 'true' || itemData.is_video === true) return true;
-    }
-    return false;
-  }
-  // Explicitly loaded-but-empty lessons: no video evidence -> Phase 1.
-  if (Array.isArray(row.lessons)) return false;
-
-  // 2. Lessons not loaded yet (null/undefined): fall back to item metadata.
-  if (itemData && isVideoLink(itemData)) return true;
-  if (isVideoLink(row)) return true; // row-as-item: duration/type/title fields on the row itself
-
-  // 3. Action button signals (FALLBACK: only when lessons are not loaded)
-  const button = row.actionButton ||
-    (typeof row.querySelector === 'function' ? row.querySelector('.unit-item-action') : null);
-  if (button) {
-    const text = String(button.textContent || '').trim();
-    const isDocOrQuizLabel = /อ่านแล้ว|เสร็จสิ้น|ได้\s*\d+\s*คะแนน/.test(text);
-    if (!isDocOrQuizLabel && /ดูคลิป|ดูทั้งหมด|กำลังดู|ดูครบแล้ว/.test(text)) return true;
-    if (button.classList && typeof button.classList.contains === 'function'
-      && button.classList.contains('unit-item-video')) return true;
-    const ds = button.dataset || {};
-    if (String(ds.type || '').toLowerCase() === 'video' || ds.video === 'true' || ds.isVideo === 'true') return true;
-    if (button.href && isVideoLink(String(button.href))) return true;
-
-    // 4. NEW: Button text includes "ดูคลิป" or "คลิป (" (generic video indicator)
-    if (text.includes('ดูคลิป') || text.includes('คลิป (')) return true;
-  }
-
-  // 3. Rendered title text (Thai titles mentioning clips/videos)
-  if (typeof row.querySelector === 'function') {
-    try {
-      const titleText = String(row.querySelector('.unit-item-title')?.textContent || '');
-      if (/คลิป|วิดีโอ|vdo|video/i.test(titleText)) return true;
-    } catch { /* title probe is best-effort */ }
-  }
-
-  // 5. NEW: Lessons have full_time > 0 or duration > 0 (generic video indicator)
-  if (Array.isArray(row.lessons) && row.lessons.length > 0) {
-    for (const lesson of row.lessons) {
-      const duration = Number(lesson.duration || 0);
-      const fullTime = Number(lesson.full_time || 0);
-      if (duration > 0 || fullTime > 0) return true;
-    }
-  }
-
-  return false;
-}
-
-// Completed items persistence (survives page reload, shows green styling immediately)
-const COMPLETED_ITEMS_KEY = 'e-ed.completedItems';
-function markItemCompleted(itemid) {
-  try {
-    const completed = JSON.parse(localStorage.getItem(COMPLETED_ITEMS_KEY) || '[]');
-    const id = String(itemid);
-    if (!completed.includes(id)) {
-      completed.push(id);
-      localStorage.setItem(COMPLETED_ITEMS_KEY, JSON.stringify(completed));
-    }
-   } catch {}
-}
-function isItemCompletedInStorage(itemid) {
-  try {
-    const completed = JSON.parse(localStorage.getItem(COMPLETED_ITEMS_KEY) || '[]');
-    return completed.includes(String(itemid));
-  } catch { return false; }
+  } catch {}
 }
 
 // === Cross-Course Parallel Video Execution ===
-// High-concurrency worker pool for parallel video processing across courses.
-// Max 8 workers with 1,500-2,500ms staggered launches to avoid burst rate limits.
+// Simple worker pool for parallel video processing across courses
 class VideoWorkerPool {
-  constructor(maxWorkers = 8) {
+  constructor(maxWorkers = 5) {
     this.maxWorkers = maxWorkers;
     this.queue = [];
     this.active = new Map();
     this.completed = 0;
     this.failed = 0;
   }
-
+  
   async add(task) {
     return new Promise((resolve, reject) => {
       this.queue.push({ task, resolve, reject });
       this.process();
     });
   }
-
+  
   async process() {
     while (this.active.size < this.maxWorkers && this.queue.length > 0) {
-      if (allCoursesAbortRequested) {
-        // Drain queued tasks as Cancelled so their add() promises settle;
-        // otherwise Promise.allSettled in Phase 2 would hang after a stop.
-        while (this.queue.length > 0) {
-          const queued = this.queue.shift();
-          queued.reject(new Error('Cancelled'));
-        }
-        break;
-      }
+      if (allCoursesAbortRequested) break;
       const { task, resolve, reject } = this.queue.shift();
       const workerId = `worker-${Date.now()}-${Math.random()}`;
       this.active.set(workerId, task);
-      // Stagger start by 1,500-2,500ms to avoid burst rate limit triggers (8 workers launch over 12-20s)
-      const staggerMs = 1500 + Math.floor(Math.random() * 1001);
+      // Stagger start by 500-1000ms to avoid burst collisions
+      const staggerMs = 500 + Math.random() * 500;
       await delay(staggerMs);
       task.execute()
         .then((result) => {
@@ -303,72 +126,16 @@ class VideoWorkerPool {
         });
     }
   }
-
+  
   getStatus() {
     return {
       active: this.active.size,
       queued: this.queue.length,
-      maxWorkers: this.maxWorkers,
       completed: this.completed,
       failed: this.failed
     };
   }
-
-  clear() {
-    this.queue = [];
-    this.active.clear();
-    this.completed = 0;
-    this.failed = 0;
-  }
 }
-
-// === Global Quiz Rate Gate (Prevent HTTP 403) ===
-
-/**
- * GlobalStepQueue enforces a minimum gap between consecutive /step heartbeat
- * requests across ALL active workers. Workers still sleep their own random
- * 20–30s stride locally, but every outbound /step network call is routed
- * through this serial pacer so upstream sees ≤ 1 request per 1,500ms,
- * staying below Laravel's per-minute throttle without losing concurrency.
- */
-class GlobalStepQueue {
-  constructor(minGapMs = 1500) {
-    this.minGapMs = minGapMs;
-    this.queue = [];
-    this.lastStepAt = 0;
-    this.activeStepCount = 0;
-    this.processing = false;
-  }
-
-  /**
-   * Acquire the queue and wait until at least minGapMs have elapsed since the
-   * last /step call. Returns immediately if this is the first call.
-   */
-  async acquire() {
-    const waitMs = Math.max(0, this.minGapMs - (Date.now() - this.lastStepAt));
-    if (waitMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-    }
-    this.lastStepAt = Date.now();
-    this.activeStepCount++;
-  }
-
-  release() {
-    this.activeStepCount = Math.max(0, this.activeStepCount - 1);
-  }
-
-  getStatus() {
-    return {
-      minGapMs: this.minGapMs,
-      lastStepAt: this.lastStepAt,
-      activeSteps: this.activeStepCount
-    };
-  }
-}
-
-/** Global singleton instance shared by all VideoWorkerPool workers. */
-const globalStepQueue = new GlobalStepQueue(1500);
-
 function getQuizSolutionFromLocalStorage(itemid) {
   try {
     const all = JSON.parse(localStorage.getItem(QUIZ_SOLUTIONS_KEY) || '{}');
@@ -382,132 +149,7 @@ let batchAbortRequested = false;
 let batchCancelWait = null;
 let batchRunning = false;
 let allCoursesAbortRequested = false;
-
-// === Batch course ordering and skip helpers (self-contained) ===
-// "รันทุกวิชาตามลำดับ" runs standard courses first and defers English /
-// >60-item courses to the end. The skip flag aborts only the currently
-// active course (Phase 1 loop or Phase 2 task) without cancelling the batch.
-let skipCurrentCourse = false;
-let currentBatchCard = null;
-const skippedBatchCards = new Set();
-
-function getCourseTitleText(courseData) {
-  const course = courseData || {};
-  return [course.subject_th, course.name_th, course.name, course.subject_en, course.name_en, course.title]
-    .filter((value) => value != null && value !== '')
-    .join(' ');
-}
-
-// Helper function to get course progress
-function getCourseProgress(courseId, recid) {
-  // Mock implementation - in real app this would fetch from server
-  const progressCacheKey = `${courseId}:${recid}`;
-  return progressCache.get(progressCacheKey) || null;
-}
-
-// Helper function to check if course is deferred (English or >60 items)
-function isDeferredCourse(course) {
-  const courseTitle = getCourseTitleText(course).toLowerCase();
-  const isEnglish = /english|อังกฤษ|en/i.test(courseTitle);
-  
-  const itemCount = getCourseItemCount(course);
-  const isLargeCourse = itemCount > 60;
-  
-  return isEnglish || isLargeCourse;
-}
-
-function getCourseItemCount(card) {
-  const course = (card && card.courseData) || card || {};
-  const direct = [
-    course.item_count, course.total_items, course.total_item_count, course.item_total,
-    course.items_count, course.lesson_count, course.total_lessons, course.quiz_count,
-    course.total_quizzes, course.num_items, course.count,
-  ].map((value) => Number(value)).find((value) => Number.isFinite(value) && value > 0);
-  if (direct != null) return direct;
-  if (Array.isArray(course.items)) return course.items.length;
-  if (Array.isArray(course.lessons)) return course.lessons.length;
-  if (Array.isArray(course.quizzes)) return course.quizzes.length;
-  return 0;
-}
-
-function isDeferredBatchCourse(card) {
-  const course = (card && card.courseData) || card || {};
-  return /อังกฤษ|English/i.test(getCourseTitleText(course)) || getCourseItemCount(card) > 60;
-}
-
-function partitionBatchCourses(cards) {
-  const standardCourses = [];
-  const deferredCourses = [];
-  for (const card of cards || []) {
-    (isDeferredBatchCourse(card) ? deferredCourses : standardCourses).push(card);
-  }
-  return { standardCourses, deferredCourses, orderedCourses: [...standardCourses, ...deferredCourses] };
-}
-
-function setCurrentBatchCard(card) {
-  currentBatchCard = card || null;
-  skipCurrentCourse = false; // Reset skip flag for the new card
-}
-
-function clearCurrentBatchCard(card) {
-  if (!card || currentBatchCard === card) currentBatchCard = null;
-}
-
-function requestSkipCurrentCourse() {
-  if (currentBatchCard) skippedBatchCards.add(currentBatchCard);
-  skipCurrentCourse = true;
-}
-
-function wasBatchCourseSkipped(card) {
-  return !!card && skippedBatchCards.has(card);
-}
-
-function isBatchCourseCancelled(card, batchAborted = false) {
-  return !!batchAborted
-    || wasBatchCourseSkipped(card)
-    || (!!skipCurrentCourse && currentBatchCard === card);
-}
-
-function resetBatchSkipState() {
-  // skipCurrentCourse reset pattern
-  skipCurrentCourse = false;
-  currentBatchCard = null;
-  skippedBatchCards.clear();
-}
-
-// === Global Quiz Rate Gate (Prevent HTTP 403) ===
-// Shared mutex ensuring 2500-3000ms spacing between quiz submissions across all courses
-class GlobalQuizRateGate {
-  constructor(minSpacingMs = 2500, maxSpacingMs = 3000) {
-    this.minSpacingMs = minSpacingMs;
-    this.maxSpacingMs = maxSpacingMs;
-    this.lastQuizTime = 0;
-    this.pendingQuiz = null;
-  }
-
-  // Wait for required spacing before allowing quiz submission
-  async waitForQuizTurn() {
-    const now = Date.now();
-    const timeSinceLastQuiz = now - this.lastQuizTime;
-    const requiredWait = Math.max(0, this.minSpacingMs - timeSinceLastQuiz);
-    
-    if (requiredWait > 0) {
-      await new Promise(resolve => setTimeout(resolve, requiredWait));
-    }
-    
-    this.lastQuizTime = Date.now();
-    return this.lastQuizTime;
-  }
-
-  // Wrap sendQuizAnswer with rate limiting
-  async sendQuizAnswer(courseId, recid, quizId, answers) {
-    await this.waitForQuizTurn();
-    return sendQuizAnswer(courseId, recid, quizId, answers);
-  }
-}
-
-const globalQuizRateGate = new GlobalQuizRateGate();
-
+const progressCache = new Map();
 let username = savedAuth?.username || '';
 let token = savedAuth?.token || '';
 
@@ -591,8 +233,8 @@ customPayloadSubmit.addEventListener('click', async () => {
   }
 
   customPayloadSubmit.disabled = true;
-  customPayloadSubmit.textContent = 'กำลังยิง API...';
-  customPayloadResponse.textContent = 'กำลังส่งคำขอ…';
+  customPayloadSubmit.textContent = '???????????????????????? API...';
+  customPayloadResponse.textContent = '???????????????????????????????????????';
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -606,7 +248,7 @@ customPayloadSubmit.addEventListener('click', async () => {
     const raw = await response.text();
     let data;
     try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
-    customPayloadResponse.textContent = `HTTP ${response.status}\n${typeof data === 'string' ? data : JSON.stringify(data, null, 4)}`;
+    customPayloadResponse.textContent = `HTTP ${response.status}return /คลิป|วิดีโอ|vdo|video|youtube|youtu\.be|\.mp4|\.webm|\.m3u8|stream|vimeo/i.test(titleText)n${typeof data === 'string' ? data : JSON.stringify(data, null, 4)}`;
 
     if (response.ok && parsed.courseid && parsed.recid) {
       progressCache.delete(`${parsed.courseid}:${parsed.recid}`);
@@ -616,10 +258,10 @@ customPayloadSubmit.addEventListener('click', async () => {
       ]);
     }
   } catch (error) {
-    customPayloadResponse.textContent = error.message || 'ส่งคำขอไม่สำเร็จ';
+    customPayloadResponse.textContent = error.message || '????????????????????????????????????????????????';
   } finally {
     customPayloadSubmit.disabled = false;
-    customPayloadSubmit.textContent = 'ส่ง Payload';
+    customPayloadSubmit.textContent = '????????? Payload';
   }
 });
 previewModal.addEventListener('click', async (event) => {
@@ -638,9 +280,9 @@ previewModal.addEventListener('click', async (event) => {
 async function inspectQuizPayload(button, course, itemData) {
   const itemId = String(itemData.itemid || itemData.item_id);
   previewReturnFocus = button;
-  previewModalEndpoint.value = 'กำลังโหลดข้อมูล…';
+  previewModalEndpoint.value = '????????????????????????????????????????????????';
   previewModalToken.value = token;
-  previewModalContent.textContent = 'กำลังโหลดข้อมูล…';
+  previewModalContent.textContent = '????????????????????????????????????????????????';
   previewModal.querySelectorAll('.inspector-copy').forEach((copyButton) => { copyButton.textContent = 'Copy'; });
   previewModal.hidden = false;
   previewModal.setAttribute('aria-hidden', 'false');
@@ -657,29 +299,29 @@ async function inspectQuizPayload(button, course, itemData) {
       headers: { Authorization: `Bearer ${token}`, 'X-EED-Token': token }
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'โหลดข้อมูลแบบทดสอบไม่สำเร็จ');
+    if (!response.ok) throw new Error(data.error || '?????????????????????????????????????????????????????????????????????????????????');
 
     previewModalEndpoint.value = data.endpointUrl || '';
     const quizData = data.quizData;
     const items = Array.isArray(quizData) ? quizData : [quizData?.quiz, quizData?.data?.quiz, quizData?.item?.quiz, quizData?.questions, quizData?.data]
       .find(Array.isArray);
-    if (!items) throw new Error('ไม่พบโครงสร้างรายการคำถามใน API response');
+    if (!items) throw new Error('????????????????????????????????????????????????????????????????????????????????? API response');
 
     const recid = Number(course.recid);
     const numericItemId = Number(itemId);
     const courseId = Number(course.course_id ?? course.id ?? items[0]?.courseid);
     if (![recid, numericItemId, courseId].every(Number.isFinite)) {
-      throw new Error('ไม่พบ recid, itemid หรือ courseid ที่เป็นตัวเลข');
+      throw new Error('??????????????? recid, itemid ???????????? courseid ???????????????????????????????????????');
     }
     const openid = String(course.open_id || course.openid || '');
     previewModalContent.textContent = `recid = ${recid}\nitemid = ${numericItemId}\n"openid": ${JSON.stringify(openid)},\n${JSON.stringify(items, null, 4)}`;
   } catch (error) {
-    previewModalContent.textContent = error.message || 'โหลดข้อมูลไม่สำเร็จ';
+    previewModalContent.textContent = error.message || '?????????????????????????????????????????????????????????';
   }
 }
 
 async function activateSession(result) {
-  if (!result?.username || !result?.token) throw new Error('รูปแบบข้อมูลเข้าสู่ระบบไม่ถูกต้อง');
+  if (!result?.username || !result?.token) throw new Error('???????????????????????????????????????????????????????????????????????????????????????????????????');
   username = result.username;
   token = result.token;
   currentCourses = [];
@@ -691,16 +333,15 @@ async function activateSession(result) {
   coursesScreen.hidden = false;
   history.replaceState({ view: 'courses' }, '', '#courses');
   await loadCourses();
-  renderLearnerGreeting(activeLearnerFullName, username);
 }
 
 async function loadAccounts() {
-  accountsList.textContent = 'กำลังโหลดบัญชี…';
+  accountsList.textContent = '?????????????????????????????????????????????';
   try {
     const query = new URLSearchParams({ activeUsername: username });
     const response = await fetch(`/api/accounts?${query}`);
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'โหลดบัญชีไม่สำเร็จ');
+    if (!response.ok) throw new Error(data.error || '??????????????????????????????????????????????????????');
     
     const serverAccounts = data.accounts || [];
     const localAccounts = loadAccountsFromLocalStorage();
@@ -711,30 +352,46 @@ async function loadAccounts() {
       const serverUsernames = new Set(serverAccounts.map(a => a.username.toLowerCase()));
       const missing = localAccounts.filter(a => !serverUsernames.has(a.username.toLowerCase()));
       if (missing.length > 0) {
-        if (missing.length > 0) {
-          try {
-            for (const acct of missing) {
-              await fetch('/api/accounts/bulk', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ accounts: [acct] })
-              });
-            }
-          } catch (error) {
-            // Fallback to localStorage backup if server fetch fails
-            const localAccounts = loadAccountsFromLocalStorage();
-            if (localAccounts.length > 0) {
-              renderSavedAccounts(localAccounts);
-            } else {
-              accountsList.textContent = '';
-              accountsMessage.textContent = error.message || 'โหลดบัญชีไม่สำเร็จ';
-              accountsMessage.hidden = false;
-            }
+        try {
+          for (const acct of missing) {
+            await fetch('/api/accounts/bulk', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ accounts: [acct] })
+            });
           }
-        }
+          // Reload after re-sync
+          const retryRes = await fetch(`/api/accounts?${query}`);
+          const retryData = await retryRes.json();
+          if (retryRes.ok) {
+            renderSavedAccounts(retryData.accounts || []);
+            backupAccountsToLocalStorage(retryData.accounts || []);
+            return;
+          }
+        } catch {}
+      }
+    }
+    
+    // Backup server accounts to localStorage for resilience
+    backupAccountsToLocalStorage(serverAccounts);
+    renderSavedAccounts(serverAccounts);
+  } catch (error) {
+    // Fallback to localStorage backup if server fetch fails
+    const localAccounts = loadAccountsFromLocalStorage();
+    if (localAccounts.length > 0) {
+      renderSavedAccounts(localAccounts);
+    } else {
+      accountsList.textContent = '';
+      accountsMessage.textContent = error.message || '??????????????????????????????????????????????????????';
+      accountsMessage.hidden = false;
+    }
+  }
+}
+
+function renderSavedAccounts(accounts) {
   accountsList.replaceChildren();
   if (!accounts.length) {
-    accountsList.textContent = 'ยังไม่มีบัญชีที่บันทึกไว้';
+    accountsList.textContent = '???????????????????????????????????????????????????????????????????????????';
     return;
   }
   for (const account of accounts) {
@@ -749,25 +406,25 @@ async function loadAccounts() {
     if (account.active) {
       const badge = document.createElement('span');
       badge.className = 'saved-account-badge';
-      badge.textContent = 'กำลังใช้งานอยู่';
+      badge.textContent = '?????????????????????????????????????????????';
       heading.append(badge);
     }
     const metadata = document.createElement('p');
     metadata.className = 'saved-account-meta';
-    const lastActive = account.lastActiveAt ? new Date(account.lastActiveAt).toLocaleString('th-TH') : 'ยังไม่เคยเข้าใช้';
-    metadata.textContent = `ผู้ใช้: ${account.username} · รหัสผ่าน: ${account.maskedPassword || '••••••'} · ใช้ล่าสุด: ${lastActive}`;
+    const lastActive = account.lastActiveAt ? new Date(account.lastActiveAt).toLocaleString('th-TH') : '????????????????????????????????????????????????';
+    metadata.textContent = `??????????????????: ${account.username} ?? ????????????????????????: ${account.maskedPassword || '??????????????????'} ?? ???????????????????????????: ${lastActive}`;
     const actions = document.createElement('div');
     actions.className = 'saved-account-actions';
     const login = document.createElement('button');
     login.type = 'button';
     login.className = 'button button-primary';
     login.dataset.accountAction = 'login';
-    login.textContent = 'เข้าใช้งานทันที';
+    login.textContent = '?????????????????????????????????????????????';
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'button button-quiet';
     remove.dataset.accountAction = 'delete';
-    remove.textContent = 'ลบ';
+    remove.textContent = '??????';
     const error = document.createElement('p');
     error.className = 'saved-account-error';
     error.hidden = true;
@@ -786,13 +443,13 @@ async function saveAccounts(payload, form) {
       body: JSON.stringify({ ...payload, activeUsername: username })
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'บันทึกบัญชีไม่สำเร็จ');
+    if (!response.ok) throw new Error(data.error || '????????????????????????????????????????????????????????????');
     form.reset();
     await loadAccounts();
-    accountsMessage.textContent = `บันทึกแล้ว ${data.added} บัญชี · อัปเดต ${data.updated} บัญชี`;
+    accountsMessage.textContent = `?????????????????????????????? ${data.added} ??????????????? ?? ?????????????????? ${data.updated} ???????????????`;
     accountsMessage.hidden = false;
   } catch (error) {
-    accountsMessage.textContent = error.message || 'บันทึกบัญชีไม่สำเร็จ';
+    accountsMessage.textContent = error.message || '????????????????????????????????????????????????????????????';
     accountsMessage.hidden = false;
   }
 }
@@ -822,23 +479,23 @@ accountsList.addEventListener('click', async (event) => {
       const response = await fetch(`/api/accounts/${encodeURIComponent(card.dataset.accountId)}`, { method: 'DELETE' });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || 'ลบบัญชีไม่สำเร็จ');
+        throw new Error(data.error || '????????????????????????????????????????????????');
       }
       await loadAccounts();
       return;
     }
-    button.textContent = 'กำลังเข้าสู่ระบบ…';
+    button.textContent = '???????????????????????????????????????????????????';
     const response = await fetch(`/api/accounts/${encodeURIComponent(card.dataset.accountId)}/login`, { method: 'POST' });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'เข้าสู่ระบบไม่สำเร็จ');
+    if (!response.ok) throw new Error(result.error || '????????????????????????????????????????????????????????????');
     closeAccountsModal();
     await activateSession(result);
   } catch (requestError) {
-    error.textContent = requestError.message || 'ดำเนินการไม่สำเร็จ';
+    error.textContent = requestError.message || '??????????????????????????????????????????????????????';
     error.hidden = false;
   } finally {
     button.disabled = false;
-    if (button.dataset.accountAction === 'login') button.textContent = 'เข้าใช้งานทันที';
+    if (button.dataset.accountAction === 'login') button.textContent = '?????????????????????????????????????????????';
   }
 });
 
@@ -846,7 +503,7 @@ loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   loginMessage.hidden = true;
   loginButton.disabled = true;
-  loginButton.querySelector('span:first-child').textContent = 'กำลังเข้าสู่ระบบ…';
+  loginButton.querySelector('span:first-child').textContent = '???????????????????????????????????????????????????';
 
   try {
     const response = await fetch('/api/login', {
@@ -858,23 +515,20 @@ loginForm.addEventListener('submit', async (event) => {
       })
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองอีกครั้ง');
+    if (!response.ok) throw new Error(result.error || '???????????????????????????????????????????????????????????? ????????????????????????????????????????????????');
     await activateSession(result);
     loginForm.elements.password.value = '';
   } catch (error) {
-    loginMessage.textContent = error.message || 'เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง';
+    loginMessage.textContent = error.message || '?????????????????????????????????????????????????????? ????????????????????????????????????????????????';
     loginMessage.hidden = false;
   } finally {
     loginButton.disabled = false;
-    loginButton.querySelector('span:first-child').textContent = 'เข้าสู่ระบบ';
+    loginButton.querySelector('span:first-child').textContent = '?????????????????????????????????';
   }
 });
 
 function logout() {
   try { sessionStorage.removeItem(AUTH_KEY); } catch {}
-  clearCachedCourses();
-  clearCachedCourseItems();
-  isCourseItemsRefreshing = false;
   username = '';
   token = '';
   currentCourses = [];
@@ -904,7 +558,7 @@ window.addEventListener('popstate', () => {
     const course = currentCourses.find((item) => String(item.course_id || item.id) === String(history.state.courseId));
     if (course) openCourse(course, false).catch((error) => {
       console.error('Course opening error:', error);
-      window.alert(error.message || 'เปิดรายวิชาไม่สำเร็จ');
+      window.alert(error.message || '????????????????????????????????????????????????????????????');
     });
   } else {
     courseScreen.hidden = true;
@@ -922,7 +576,7 @@ function showState(message, { error = false, retry = false } = {}) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'button button-quiet';
-    button.textContent = 'ลองอีกครั้ง';
+    button.textContent = '?????????????????????????????????';
     button.addEventListener('click', loadCourses);
     box.append(button);
   }
@@ -942,8 +596,8 @@ function courseEntries(data) {
 
 async function registerCourseForUser(course, openId = course.open_id || course.openid) {
   const courseId = course.course_id || course.id;
-  if (!courseId) throw new Error('ไม่พบรหัสรายวิชา');
-  if (!String(openId || '').trim()) throw new Error('ไม่พบ open_id ของรายวิชา');
+  if (!courseId) throw new Error('????????????????????????????????????????????????');
+  if (!String(openId || '').trim()) throw new Error('??????????????? open_id ??????????????????????????????');
   const response = await fetch(`/api/courses/${encodeURIComponent(courseId)}/register`, {
     method: 'POST',
     headers: {
@@ -954,11 +608,9 @@ async function registerCourseForUser(course, openId = course.open_id || course.o
     body: JSON.stringify({ open_id: String(openId || '') })
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'ลงทะเบียนไม่สำเร็จ');
-  if (!data?.recid) throw new Error(data?.message || 'ลงทะเบียนสำเร็จแต่ไม่พบ recid ในผลตอบกลับ');
+  if (!response.ok) throw new Error(data.error || '??????????????????????????????????????????????????????');
+  if (!data?.recid) throw new Error(data?.message || '????????????????????????????????????????????????????????????????????? recid ?????????????????????????????????');
   course.recid = data.recid;
-  clearCachedCourses();
-  clearCachedCourseItems();
   return data.recid;
 }
 
@@ -967,275 +619,1854 @@ function makeCourseLink(course, openCourseAction = () => openCourse(course)) {
   const link = document.createElement('a');
   link.className = 'course-action';
   link.href = `#course/${encodeURIComponent(courseId)}`;
-  link.textContent = 'เข้าทำ';
+  link.textContent = '??????????????????';
   link.openCourseAction = openCourseAction;
   link.addEventListener('click', async (event) => {
     event.preventDefault();
+    try {
+      await link.openCourseAction();
+    } catch (error) {
+      console.error('Course opening error:', error);
+      window.alert(error.message || '????????????????????????????????????????????????????????????');
+    }
+  });
+  return link;
+}
+
+function renderCourses(data) {
+  const courses = courseEntries(data);
+  currentCourses = courses;
+  if (!courses.length) {
+    showState('???????????????????????????????????????????????????????????????????????????');
+    return;
+  }
+
+  const list = document.createElement('div');
+  list.className = 'course-list';
+  courses.forEach((course, index) => {
+    const card = document.createElement('article');
+    card.className = 'course-card';
+    card.courseData = course;
+    card.openCourseAction = (options) => openCourse(course, true, options);
+    const value = (...keys) => keys.map((key) => course?.[key]).find((item) => item != null && item !== '');
+    const hero = document.createElement('div');
+    hero.className = 'course-hero';
+    const courseId = value('course_id', 'id');
+    const recid = value('recid');
+    const openId = value('open_id', 'openid');
+    const isRegistered = Boolean(recid);
+    let action;
+    if (isRegistered && courseId) {
+      action = makeCourseLink(course, card.openCourseAction);
+    } else {
+      action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'course-action course-action-register';
+      action.textContent = '???????????????????????????';
+      action.disabled = !courseId;
+      action.addEventListener('click', async () => {
+        action.disabled = true;
+        action.textContent = '?????????????????????????????????????????????';
         try {
-          await link.openCourseAction();
-          return null;
+          const registeredRecid = await registerCourseForUser(course, openId);
+          const link = makeCourseLink(course);
+          action.replaceWith(link);
+          progressValue.textContent = '??????????????????????????????';
+          loadProgress(courseId, registeredRecid, progressValue, progressTrack, progressBar);
         } catch (error) {
-          console.error('Link click error:', error);
+          action.disabled = false;
+          action.textContent = '????????????????????????????????????????????????????????????';
+          progressValue.textContent = error.message;
         }
-function saveCachedCourseItems(accountUsername, courseId, recid, data, lessons) {
+      });
+    }
+    action.setAttribute('aria-label', `${isRegistered ? '??????????????????' : '???????????????????????????'} ${value('subject_th', 'name_th', 'name') || '?????????????????????'}`);
+    hero.append(action);
+
+    const details = document.createElement('div');
+    details.className = 'course-details';
+    const code = document.createElement('h2');
+    code.className = 'course-code';
+    code.textContent = value('module_code', 'code', 'course_code') || `????????????????????? ${String(index + 1).padStart(2, '0')}`;
+    details.append(code);
+
+    const addLine = (icon, text, className = '') => {
+      if (!text) return;
+      const line = document.createElement('p');
+      line.className = `course-line ${className}`.trim();
+      const symbol = document.createElement('span');
+      symbol.className = 'course-line-icon';
+      symbol.setAttribute('aria-hidden', 'true');
+      symbol.textContent = icon;
+      const content = document.createElement('span');
+      content.textContent = text;
+      line.append(symbol, content);
+      details.append(line);
+    };
+    addLine('???', value('subject_th', 'name_th', 'name'), 'course-title-th');
+    addLine('???', value('subject_en', 'name_en'), 'course-title-en');
+
+    const start = value('start_date_th', 'start_date_en', 'start_date');
+    const end = value('end_date_th', 'end_date_en', 'end_date');
+    if (start || end) {
+      const dates = document.createElement('p');
+      dates.className = 'course-dates';
+      dates.textContent = `???  ${start || '???'}  ?????????  ${end || '???'}`;
+      details.append(dates);
+    }
+    const progress = document.createElement('div');
+    progress.className = 'course-progress';
+    const progressHeading = document.createElement('div');
+    progressHeading.className = 'course-progress-heading';
+    const progressLabel = document.createElement('span');
+    progressLabel.textContent = '?????????????????????????????????';
+    const progressValue = document.createElement('strong');
+    card.progressValue = progressValue;
+    progressValue.textContent = recid ? '??????????????????????????????' : '??????????????????????????????????????????';
+    progressHeading.append(progressLabel, progressValue);
+    const progressTrack = document.createElement('div');
+    progressTrack.className = 'progress-track';
+    progressTrack.setAttribute('role', 'progressbar');
+    progressTrack.setAttribute('aria-label', `????????????????????????????????? ${value('subject_th', 'name_th', 'name') || '?????????????????????'}`);
+    progressTrack.setAttribute('aria-valuemin', '0');
+    progressTrack.setAttribute('aria-valuemax', '100');
+    const progressBar = document.createElement('span');
+    progressBar.className = 'progress-bar';
+    progressTrack.append(progressBar);
+    progress.append(progressHeading, progressTrack);
+    details.append(progress);
+    card.append(hero, details);
+    list.append(card);
+    if (courseId && recid) card.progressPromise = loadProgress(courseId, recid, progressValue, progressTrack, progressBar);
+  });
+  coursesContent.replaceChildren(list);
+}
+
+async function loadProgress(courseId, recid, value, track, bar) {
   try {
-    const previous = JSON.parse(sessionStorage.getItem(COURSE_ITEMS_CACHE_KEY) || 'null');
-    const items = previous?.username === accountUsername ? { ...previous.items } : {};
-    const key = `${courseId}:${recid}`;
-    delete items[key];
-    items[key] = { data, lessons };
-    while (Object.keys(items).length > 3) delete items[Object.keys(items)[0]];
-    sessionStorage.setItem(COURSE_ITEMS_CACHE_KEY, JSON.stringify({ username: accountUsername, items }));
-   } catch {}
+    const data = await fetchProgress(courseId, recid);
+    if (activeCourse && String(activeCourse.course_id || activeCourse.id) === String(courseId)) {
+      activeCourse.percent = Number(data.learn_percent);
+    }
+    const percent = Number(data.learn_percent);
+    if (!Number.isFinite(percent)) throw new Error('??????????????????????????????????????????????????????????????????');
+    const display = Math.max(0, Math.min(100, percent));
+    const course = currentCourses.find((item) => String(item.course_id || item.id) === String(courseId));
+    if (course) course.percent = display;
+    value.textContent = `${Math.round(display)}%`;
+    bar.style.width = `${display}%`;
+    track.setAttribute('aria-valuenow', String(Math.round(display)));
+  } catch {
+    value.textContent = '???????????????????????????????????????';
+    track.hidden = true;
+  }
 }
 
-function clearCachedCourseItems() {
-  try { sessionStorage.removeItem(COURSE_ITEMS_CACHE_KEY); } catch {}
+async function fetchProgress(courseId, recid) {
+  const key = `${courseId}:${recid}`;
+  if (!progressCache.has(key)) {
+    const query = new URLSearchParams({ recid });
+    const request = fetch(`/api/courses/${encodeURIComponent(courseId)}/progress?${query}`, {
+      headers: { Authorization: `Bearer ${token}`, 'X-EED-Token': token }
+    }).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '???????????????????????????????????????????????????????????????????????????');
+      return data;
+    });
+    progressCache.set(key, request);
+  }
+  try {
+    return await progressCache.get(key);
+  } catch (error) {
+    progressCache.delete(key);
+    throw error;
+  }
 }
 
-function setCourseItemsRefreshStatus(message, retry = false, courseId, recid) {
-  courseItemsRefreshStatus.replaceChildren(document.createTextNode(message));
+function formatMetric(value) {
+  const number = value == null || value === '' ? NaN : Number(value);
+  return Number.isFinite(number) ? number.toLocaleString('th-TH', { maximumFractionDigits: 1 }) : '???';
+}
+
+function makeProgressCard({ title, icon, count, countLabel, percent, percentLabel }) {
+  const card = document.createElement('article');
+  card.className = 'progress-card';
+  const heading = document.createElement('h3');
+  heading.className = 'progress-card-heading';
+  const symbol = document.createElement('span');
+  symbol.setAttribute('aria-hidden', 'true');
+  symbol.textContent = icon;
+  heading.append(symbol, document.createTextNode(title));
+
+  const metrics = document.createElement('div');
+  metrics.className = 'progress-card-metrics';
+  const countMetric = document.createElement('div');
+  countMetric.className = 'progress-metric';
+  const countValue = document.createElement('strong');
+  countValue.textContent = count;
+  const countText = document.createElement('span');
+  countText.textContent = countLabel;
+  countMetric.append(countValue, countText);
+  const divider = document.createElement('span');
+  divider.className = 'progress-divider';
+  divider.setAttribute('aria-hidden', 'true');
+  const percentMetric = document.createElement('div');
+  percentMetric.className = 'progress-metric progress-metric-percent';
+  const percentValue = document.createElement('strong');
+  const percentNumber = percent == null || percent === '' ? NaN : Number(percent);
+  const normalizedPercent = Number.isFinite(percentNumber) ? Math.max(0, Math.min(100, percentNumber)) : null;
+  percentValue.textContent = normalizedPercent == null ? '???' : `${formatMetric(normalizedPercent)}%`;
+  const percentText = document.createElement('span');
+  percentText.textContent = percentLabel;
+  percentMetric.append(percentValue, percentText);
+  metrics.append(countMetric, divider, percentMetric);
+
+  const track = document.createElement('div');
+  track.className = 'stats-progress-track';
+  if (normalizedPercent != null) {
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-label', `${title} ${percentLabel}`);
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', '100');
+    track.setAttribute('aria-valuenow', String(normalizedPercent));
+    const bar = document.createElement('span');
+    bar.style.width = `${normalizedPercent}%`;
+    track.append(bar);
+  } else {
+    track.hidden = true;
+  }
+  card.append(heading, metrics, track);
+  return card;
+}
+
+async function loadCourseProgress(courseId, recid) {
+  const container = document.querySelector('#course-progress-stats');
+  container.replaceChildren();
+  const loading = document.createElement('p');
+  loading.className = 'progress-loading';
+  loading.textContent = '??????????????????????????????????????????????????????????????????';
+  container.append(loading);
+  try {
+    const data = await fetchProgress(courseId, recid);
+    const topicCount = `${formatMetric(data.topic_success)} / ${formatMetric(data.topic_total)}`;
+    const scoreCount = `${formatMetric(data.score_student)} / ${formatMetric(data.score_total)}`;
+    container.replaceChildren(
+      makeProgressCard({ title: '??????????????????????????????????????????', icon: '???', count: topicCount, countLabel: '?????????????????????????????????????????? / ?????????????????????', percent: data.learn_percent, percentLabel: '????????????????????????????????????' }),
+      makeProgressCard({ title: '???????????????', icon: '???', count: scoreCount, countLabel: '????????????????????????????????? / ???????????????????????????', percent: data.score_percent, percentLabel: '?????????????????????' })
+    );
+  } catch (error) {
+    const message = document.createElement('p');
+    message.className = 'progress-error';
+    message.textContent = error.message || '???????????????????????????????????????????????????????????????????????????';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'button button-quiet';
+    retry.textContent = '?????????????????????????????????';
+    retry.addEventListener('click', () => loadCourseProgress(courseId, recid));
+    container.replaceChildren(message, retry);
+  }
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Quiz submissions run as background jobs server-side (POST returns 202 +
+// jobId). Poll every 2s, mirroring the server's remainingSeconds onto the
+// button, and resolve with the job result once status === 'done'.
+async function pollSyncJob(jobId, btn, questionCount) {
+  const deadline = Date.now() + 10 * 60 * 1000;
+  for (;;) {
+    if (Date.now() > deadline) {
+      const error = new Error('????????????????????????????????????????????????????????????');
+      error.status = 408;
+      throw error;
+    }
+    const res = await fetch(`/api/sync/job/${encodeURIComponent(jobId)}`, {
+      headers: { Authorization: `Bearer ${token}`, 'X-EED-Token': token }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const error = new Error(data.error || `???????????????????????????????????????????????????????????????????????????????????????????????? (${res.status})`);
+      error.status = res.status;
+      throw error;
+    }
+    if (data.status === 'done') return data.result;
+    if (data.status === 'error') {
+      const error = new Error(data.error || '???????????????????????????????????????????????????');
+      error.status = data.httpStatus || 502;
+      throw error;
+    }
+    const remaining = Math.max(0, Number(data.remainingSeconds) || 0);
+    if (btn) {
+      btn.textContent = remaining > 0
+        ? `Reviewing ${questionCount} questions... submitting in ${remaining}s`
+        : '???????????????????????????????????????...';
+    }
+    await delay(2000);
+  }
+}
+
+async function fetchKvLookup(prompt, candidates) {
+  const response = await fetch('/api/sync/kv/lookup', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+        'X-EED-Token': token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ prompt, candidates })
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  return data?.id || null;
+}
+
+async function fetchKvSave(prompt, option) {
+  try {
+    await fetch('/api/sync/kv/save', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-EED-Token': token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ prompt, option })
+    });
+  } catch {
+    // Cache write failures are non-fatal
+  }
+}
+
+function isRowCompleted(row, button = row.actionButton) {
+  if (!button) return false;
+  // Upstream truth wins over button text: a row whose sub-lessons are
+  // all at percent>=100 is complete even if its label is stale.
+  if (Array.isArray(row.lessons) && row.lessons.length > 0
+    && row.lessons.every((lesson) => Number(lesson.percent) >= 100)) return true;
+  const text = button.textContent.trim();
+  // Live pacing labels like "???????????? 1/2 (60%)..." are never complete.
+  const pctMatch = text.match(/\(\s*(\d+(?:\.\d+)?)\s*%\s*\)/);
+  if (pctMatch && Number(pctMatch[1]) < 100) return false;
+  if (/ได้\s*\d+\s*คะแนน/.test(text)) return true;
+  if (/กำลังดู|ดูครบแล้ว|เสร็จสิ้น/.test(text)) return false;
+  return /ดูคลิป|อ่านเนื้อหา|เริ่มทำ/.test(text);
+}
+
+stopAllCourseButton.addEventListener('click', () => {
+  batchAbortRequested = true;
+  batchCancelWait?.();
+  stopAllCourseButton.disabled = true;
+  courseBatchStatus.textContent = '????????????????????????????????????????????????????????????????????????????????????';
+});
+
+stopAllCoursesButton.addEventListener('click', () => {
+  allCoursesAbortRequested = true;
+  batchAbortRequested = true;
+  batchCancelWait?.();
+  stopAllCoursesButton.disabled = true;
+  allCoursesBatchStatus.textContent = '????????????????????????????????????????????????????????????????????????????????????';
+});
+
+async function runCurrentCourseQueue({ isCancelled = () => false, filter = null } = {}) {
+  const courseId = activeCourse?.course_id || activeCourse?.id;
+  const recid = activeCourse?.recid;
+  const result = { completedCount: 0, skippedCount: 0, failedCount: 0 };
+  if (!courseId || !recid) return result;
+
+  const renderedRows = [...document.querySelectorAll('#course-items-list .unit-item')]
+    .map((row) => ({ row, button: row.actionButton }));
+  const rows = renderedRows;
+  batchRunning = true;
+  // 403 latch: a quiz item only fires once per sync cycle; if the item
+  // returns 403 (needsReview with status 403), mark it as failed and
+  // skip it in this run instead of retrying. The queue's catch block
+  // still applies backoff for subsequent items.
+  const firedItems = new Set();
+  // Escalating cooldown backoff: consecutive 403s wait 30s, 60s, 120s (cap)
+  // instead of firing the next item immediately and resetting upstream's
+  // cooldown timer. The wait stays cancellable via the stop buttons.
+  let consecutive403 = 0;
+  const waitForCooldown = async () => {
+    consecutive403++;
+    const waitMs = Math.min(120000, 30000 * (2 ** (consecutive403 - 1)));
+    courseBatchStatus.textContent = `????????????????????????????????????????????? (403) ?? ?????? ${Math.round(waitMs / 1000)} ?????????????????? (???????????????????????? ${consecutive403})`;
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        batchCancelWait = null;
+        resolve();
+      }, waitMs);
+      batchCancelWait = () => {
+        clearTimeout(timer);
+        batchCancelWait = null;
+        resolve();
+      };
+    });
+  };
+  try {
+    for (let i = 0; i < rows.length; i++) {
+      if (isCancelled() || batchAbortRequested) break;
+      const { row, button } = rows[i];
+      let needsReview = false;
+      if (isRowCompleted(row, button)) {
+        result.skippedCount++;
+        courseBatchStatus.textContent = `??????????????????????????????????????? ${i + 1} (???????????????????????????)`;
+        continue;
+      }
+      // Filter support for two-phase processing (docs/quizzes first, then videos)
+      if (filter) {
+        const isVideo = row.lessons?.some((l) => isVideoLink(l.lesson_link));
+        if (filter === 'non-video' && isVideo) continue;
+        if (filter === 'video-only' && !isVideo) continue;
+      }
+      // Single-fire: skip items already attempted and rejected with 403
+      // earlier in this run (e.g. duplicate rows for the same quiz).
+      const quizKey = row.isQuiz ? String(row.itemData?.itemid || row.itemData?.item_id || '') : '';
+      if (quizKey && firedItems.has(quizKey)) {
+        if (button) {
+          button.textContent = 'Needs Review (403)';
+          button.disabled = false;
+          button.classList.remove('is-complete');
+        }
+        courseBatchStatus.textContent = `??????????????????????????? ${i + 1} ????????????????????????????????????????????????????????????????????? ?? ???????????? (Needs Review 403)`;
+        await waitForCooldown();
+        continue;
+      }
+      courseBatchStatus.textContent = `????????????????????????????????????????????????????????????????????? ${i + 1}/${rows.length}...`;
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (quizKey) firedItems.add(quizKey);
+      try {
+        if (typeof row.executeAction !== 'function') throw new Error('??????????????????????????????????????????????????????????????????????????????');
+        const completed = await row.executeAction();
+        if (completed?.needsReview) {
+          needsReview = true;
+          result.skippedCount++;
+          if (completed.status === 403) {
+            // Quiz 403s surface as needsReview (not thrown), so back off here
+            // before touching the next item; immediate retries reset the
+            // upstream cooldown timer.
+            await waitForCooldown();
+          } else {
+            courseBatchStatus.textContent = `??????????????????????????? ${i + 1} ????????????????????????????????? (${completed.status}) ?? ??????????????????????????????`;
+          }
+        } else if (!completed && button) {
+          button.textContent = '?????????????????????';
+          button.disabled = false;
+          button.classList.remove('is-complete');
+          result.failedCount++;
+        } else {
+          result.completedCount++;
+          consecutive403 = 0;
+        }
+      } catch (error) {
+        console.error('Batch item error:', error);
+        if (error.status === 403 || /Rate limit exceeded/.test(error.message)) {
+          await waitForCooldown();
+        }
+        if (button) {
+          button.textContent = '?????????????????????';
+          button.disabled = false;
+          button.classList.remove('is-complete');
+        }
+        result.failedCount++;
+      }
+      if (!needsReview && !isCancelled() && !batchAbortRequested && i < rows.length - 1) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            batchCancelWait = null;
+            resolve();
+          }, 1200);
+          batchCancelWait = () => {
+            clearTimeout(timer);
+            batchCancelWait = null;
+            resolve();
+          };
+        });
+      }
+    }
+  } finally {
+    batchRunning = false;
+  }
+  return result;
+}
+
+runAllCourseButton.addEventListener('click', async () => {
+  const courseId = activeCourse?.course_id || activeCourse?.id;
+  const recid = activeCourse?.recid;
+  if (!courseId || !recid) return;
+
+  batchAbortRequested = false;
+  runAllCourseButton.disabled = true;
+  stopAllCourseButton.disabled = false;
+  stopAllCourseButton.hidden = false;
+  courseBatchStatus.hidden = false;
+  let result = { completedCount: 0, skippedCount: 0, failedCount: 0 };
+  try {
+    result = await runCurrentCourseQueue({ isCancelled: () => batchAbortRequested });
+  } finally {
+    const stopped = batchAbortRequested;
+    batchAbortRequested = false;
+    batchCancelWait = null;
+    runAllCourseButton.disabled = false;
+    stopAllCourseButton.disabled = false;
+    stopAllCourseButton.hidden = true;
+    courseBatchStatus.textContent = stopped ? '?????????????????????????????????????????????' : `????????????????????????????????????????????????????????? ?? ?????????????????? ${result.completedCount} ?? ???????????????????????? ${result.skippedCount} ?? ??????????????????????????? ${result.failedCount}`;
+    progressCache.delete(`${courseId}:${recid}`);
+    loadCourseProgress(courseId, recid);
+    loadCourseItems(courseId, recid);
+  }
+});
+
+async function runAllCoursesInParallel() {
+  const cards = [...coursesContent.querySelectorAll('.course-card')];
+  if (!cards.length) {
+    allCoursesBatchStatus.textContent = '????????????????????????????????????????????????????????????????????????';
+    allCoursesBatchStatus.hidden = false;
+    return;
+  }
+
+  // Phase 1: Collect all incomplete courses
+  const incompleteCourses = [];
+  const alreadyComplete = [];
+  for (const card of cards) {
+    if (allCoursesAbortRequested) break;
+    const progressText = card.progressValue?.textContent || '';
+    const percent = Number(card.courseData?.percent);
+    if (percent >= 100 || /(?:^|\D)100(?:\.0+)?%/.test(progressText)) {
+      alreadyComplete.push(card);
+    } else {
+      incompleteCourses.push(card);
+    }
+  }
+
+  if (alreadyComplete.length > 0) {
+    const note = `????????????????????????????????????????????? ${alreadyComplete.length} ???????????? (???????????????????????????)`;
+    allCoursesBatchStatus.textContent = note;
+    console.info(note);
+  }
+
+  if (incompleteCourses.length === 0) {
+    allCoursesBatchStatus.textContent = '????????????????????????????????????????????????';
+    allCoursesBatchStatus.hidden = false;
+    return;
+  }
+
+  allCoursesAbortRequested = false;
+  batchAbortRequested = false;
+  runAllCoursesButton.disabled = true;
+  runAllCourseButton.disabled = true;
+  stopAllCoursesButton.disabled = false;
+  stopAllCoursesButton.hidden = false;
+  stopAllCourseButton.hidden = true;
+  allCoursesBatchStatus.hidden = false;
+  document.body.append(stopAllCoursesButton, allCoursesBatchStatus);
+  stopAllCoursesButton.classList.add('global-batch-stop');
+  allCoursesBatchStatus.classList.add('global-batch-banner');
+
+  let completedCourses = 0;
+  const skippedCourses = [];
+  const videoPool = new VideoWorkerPool(5);
+
+  try {
+    // Phase 1: Sweep all incomplete documents & quizzes first (in order)
+    allCoursesBatchStatus.textContent = `Phase 1: ??????????????????????????????????????????????????????????????????????????? (${incompleteCourses.length} ????????????)...`;
+    for (let c = 0; c < incompleteCourses.length; c++) {
+      if (allCoursesAbortRequested) break;
+      const card = incompleteCourses[c];
+      const course = card.courseData;
+      const code = course?.module_code || course?.code || course?.course_code || `????????????????????? ${c + 1}`;
+      const title = course?.subject_th || course?.name_th || course?.name || '';
+      const label = `${code}${title ? ` ${title}` : ''}`;
+
+      if (card.progressPromise) await card.progressPromise;
+      if (allCoursesAbortRequested) break;
+
+      allCoursesBatchStatus.textContent = `Phase 1: ???????????????????????????????????????????????????????????????????????????????????????????????? ${c + 1}/${incompleteCourses.length}: ${label}...`;
+      try {
+        await card.openCourseAction({ isCancelled: () => allCoursesAbortRequested });
+        if (allCoursesAbortRequested) break;
+        const result = await runCurrentCourseQueue({ isCancelled: () => allCoursesAbortRequested, filter: 'non-video' });
+        if (result.failedCount) {
+          skippedCourses.push(`${label} (?????? ${result.failedCount} ?????????????????????????????????????????????)`);
+          allCoursesBatchStatus.textContent = `???????????? ${label}: ?????? ${result.failedCount} ????????????????????????????????????????????? ????????????????????????????????????????????????...`;
+        } else {
+          completedCourses++;
+        }
+      } catch (error) {
+        skippedCourses.push(`${label} (${error.message || '??????????????????????????????????????????????????????'})`);
+        allCoursesBatchStatus.textContent = `???????????????????????? ${label}: ${error.message || '??????????????????????????????????????????????????????'}`;
+        console.error('Course batch error:', error);
+      }
+
+      if (!allCoursesAbortRequested && c < incompleteCourses.length - 1) {
+        await delay(1500);
+      }
+    }
+
+    // Phase 2: Cross-course parallel video pool
+    if (!allCoursesAbortRequested) {
+      allCoursesBatchStatus.textContent = `Phase 2: ????????????????????????????????????????????????????????? (${incompleteCourses.length} ????????????)`;
+      const videoTasks = incompleteCourses.map((card, idx) => ({
+        idx,
+        course: card.courseData,
+        label: `${card.courseData?.module_code || '????????????'} ${card.courseData?.subject_th || ''}`.trim() || `????????????????????? ${idx + 1}`,
+        execute: async () => {
+          if (allCoursesAbortRequested) throw new Error('Cancelled');
+          await card.openCourseAction({ isCancelled: () => allCoursesAbortRequested });
+          const result = await runCurrentCourseQueue({ isCancelled: () => allCoursesAbortRequested, filter: 'video-only' });
+          return result;
+        }
+      }));
+
+      const videoResults = await Promise.allSettled(videoTasks.map(t => videoPool.add(t)));
+      videoResults.forEach((res, i) => {
+        if (res.status === 'fulfilled' && res.value) {
+          completedCourses++;
+        } else if (res.status === 'rejected') {
+          skippedCourses.push(`${videoTasks[i].label}: ${res.reason.message || '???????????????????????????'}`);
+        }
+      });
+    }
+
+    // Final summary
+    const summary = `???????????????????????????${allCoursesAbortRequested ? ' (?????????????????????????????????)' : ''} ?? ??????????????? ${completedCourses} ???????????? ?? ???????????? ${skippedCourses.length} ????????????`;
+    allCoursesBatchStatus.textContent = skippedCourses.length
+      ? `${summary}\n${skippedCourses.join('\n')}`
+      : summary;
+  } finally {
+    const stopped = allCoursesAbortRequested;
+    allCoursesAbortRequested = false;
+    batchAbortRequested = false;
+    batchCancelWait = null;
+    courseScreen.hidden = true;
+    coursesScreen.hidden = false;
+    history.replaceState({ view: 'courses' }, '', window.location.pathname + window.location.search);
+    coursesHeadingActions.insertBefore(stopAllCoursesButton, document.querySelector('#logout-button'));
+    coursesScreen.insertBefore(allCoursesBatchStatus, coursesContent);
+    stopAllCoursesButton.classList.remove('global-batch-stop');
+    allCoursesBatchStatus.classList.remove('global-batch-banner');
+    runAllCoursesButton.disabled = false;
+    runAllCourseButton.disabled = false;
+    stopAllCoursesButton.disabled = false;
+    stopAllCoursesButton.hidden = true;
+    await loadCourses();
+  }
+}
+
+runAllCoursesButton.addEventListener('click', runAllCoursesInParallel);
+
+async function processItemSync(btn, course, itemData) {
+  const courseId = Number(course.course_id || course.id);
+  const itemId = Number(itemData.itemid || itemData.item_id);
+  const recid = String(course.recid || '');
+  const openid = String(
+    course.openid ||
+    course.open_id ||
+    ''
+  );
+
+  btn.disabled = true;
+  btn.textContent = '???????????????????????????...';
+
+  try {
+    const quizQuery = new URLSearchParams({ recid, itemid: String(itemId), openid, courseid: String(courseId) });
+    const itemRes = await fetch(`/api/sync/quiz/${itemId}?${quizQuery}`, {
+      headers: { 'Authorization': `Bearer ${token}`, 'X-EED-Token': token }
+    });
+    const itemJson = await itemRes.json();
+    if (!itemRes.ok) {
+      const error = new Error(itemJson.error || `????????????????????????????????????????????????????????? (${itemRes.status})`);
+      error.status = itemRes.status;
+      throw error;
+    }
+
+    const entries =
+      (Array.isArray(itemJson) && itemJson) ||
+      itemJson?.quiz ||
+      itemJson?.data?.quiz ||
+      itemJson?.item?.quiz ||
+      itemJson?.questions ||
+      itemJson?.data ||
+      [];
+
+    if (!Array.isArray(entries) || !entries.length) {
+      throw new Error('???????????????????????????????????????????????????');
+    }
+
+    // Fetch config for fallback toggle
+    const configRes = await fetch('/api/sync/config', {
+      headers: { 'Authorization': `Bearer ${token}`, 'X-EED-Token': token }
+    });
+    if (!configRes.ok) throw new Error(`???????????????????????????????????????????????????????????????????????????????????? (${configRes.status})`);
+    const configData = await configRes.json();
+    const aiEnabled = configData.aiEnabled === true;
+    const enableFallback = configData.enableFallback === true;
+    const quizProbeDelay = Number(configData.quizProbeDelayMs) || 700;
+
+    // CACHE-FIRST CHECK: Look for verified solution in quiz_solutions before AI solving
+    // Also check localStorage backup for Render persistence (survives redeploy)
+    let cachedAnswerMap = {};
+    let cacheHit = false;
+    let cacheSource = '';
+    try {
+      const cacheRes = await fetch(`/api/sync/solution-cache/${itemId}`, {
+        headers: { Authorization: `Bearer ${token}`, 'X-EED-Token': token }
+      });
+      const cacheData = await cacheRes.json();
+      if (cacheData.found && Array.isArray(cacheData.ansJson)) {
+        for (const entry of cacheData.ansJson) {
+          if (entry && entry.quizid && entry.ans != null && entry.ans !== '') {
+            const ansValue = entry.ans;
+            cachedAnswerMap[String(entry.quizid)] = Array.isArray(ansValue)
+              ? ansValue.map(String)
+              : [String(ansValue)];
+          }
+        }
+        cacheHit = Object.keys(cachedAnswerMap).length > 0;
+        if (cacheHit) {
+          cacheSource = 'SQLite';
+          btn.textContent = `??? ?????????????????????????????? SQLite (${Object.keys(cachedAnswerMap).length} ?????????)`;
+          // Backup to localStorage for Render persistence
+          backupQuizSolutionToLocalStorage(itemId, cacheData.ansJson, courseId);
+        }
+      }
+      // Fallback: check localStorage backup if server cache miss (Render reset)
+      if (!cacheHit) {
+        const localSol = getQuizSolutionFromLocalStorage(itemId);
+        if (localSol && Array.isArray(localSol.ansJson)) {
+          for (const entry of localSol.ansJson) {
+            if (entry && entry.quizid && entry.ans != null && entry.ans !== '') {
+              const ansValue = entry.ans;
+              cachedAnswerMap[String(entry.quizid)] = Array.isArray(ansValue)
+                ? ansValue.map(String)
+                : [String(ansValue)];
+            }
+          }
+          cacheHit = Object.keys(cachedAnswerMap).length > 0;
+          if (cacheHit) {
+            cacheSource = 'localStorage';
+            btn.textContent = `??? ????????????????????????????????????????????? (${Object.keys(cachedAnswerMap).length} ?????????)`;
+            // Re-sync to server SQLite
+            try {
+              await fetch(`/api/sync/save-solution/${itemId}`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}`, 'X-EED-Token': token, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ recid, courseid: courseId, ans: localSol.ansJson })
+              });
+            } catch {}
+          }
+        }
+      }
+    } catch (cacheError) {
+      // Cache check failures are non-fatal: fall through to normal flow
+      console.warn('Cache check failed:', cacheError.message || cacheError);
+    }
+
+    let answerMap = {};
+    if (cacheHit) {
+      // Use verified cached answers from quiz_solutions ??? skip AI solving entirely
+      answerMap = cachedAnswerMap;
+    } else if (aiEnabled) {
+      btn.textContent = '????????????????????????????????????????????? AI...';
+      const solveRes = await fetch(`/api/sync/solve/${itemId}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'X-EED-Token': token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ recid, openid, courseid: courseId })
+      });
+      if (solveRes.ok) {
+        const solveData = await solveRes.json();
+        answerMap = solveData.answerMap || {};
+      } else {
+        const errData = await solveRes.json().catch(() => ({}));
+        const error = new Error(errData.error || '????????????????????????????????????????????????????????? AI ?????????');
+        error.status = solveRes.status;
+        throw error;
+      }
+    }
+
+    const extractScore = (obj) => {
+      if (!obj || typeof obj !== 'object') return { score: null, itemScore: null };
+      const scoreKeys = ['score', 'point', 'points', 'total_score', 'sum_score', 'user_score', 'get_score'];
+      const itemScoreKeys = ['item_score'];
+      let score = null;
+      let itemScore = null;
+
+      for (const k of scoreKeys) {
+        if (obj[k] != null && obj[k] !== '' && Number.isFinite(Number(obj[k]))) {
+          score = Number(obj[k]);
+          break;
+        }
+      }
+      for (const k of itemScoreKeys) {
+        if (obj[k] != null && obj[k] !== '' && Number.isFinite(Number(obj[k]))) {
+          itemScore = Number(obj[k]);
+          break;
+        }
+      }
+      return { score, itemScore };
+    };
+
+    const stateList = entries.map((entry) => {
+      const items = entry.choice || entry.choices || entry.option || entry.options || entry.ans || [];
+      const keys = [...new Set(
+        items
+          .map((c) => c.choice_id ?? c.id ?? c.no ?? c.value)
+          .filter((v) => v != null && v !== '')
+          .map(String)
+      )];
+      const quizid = String(entry.question_id || entry.quizid || entry.id);
+      const rawQuestionScore = Number(entry.quiz_score ?? entry.score ?? entry.points ?? entry.point ?? 1);
+      const isMulti = /^(?:c|checkbox|multi|multiple)$/i.test(String(entry.quiz_type || entry.type || '')) ||
+                      entry.is_multiple === true ||
+                      entry.multiple === true ||
+                      Number(entry.max_ans || 1) > 1 ||
+                      (Number.isFinite(rawQuestionScore) && !Number.isInteger(rawQuestionScore) && rawQuestionScore > 0) ||
+                      (Array.isArray(answerMap[quizid]) && answerMap[quizid].length > 1);
+      const aiAnsRaw = answerMap[quizid];
+      let initialAns = [];
+      if (Array.isArray(aiAnsRaw)) {
+        initialAns = aiAnsRaw.map(String);
+      } else if (aiAnsRaw != null && aiAnsRaw !== '') {
+        initialAns = [String(aiAnsRaw)];
+      } else {
+        initialAns = keys.length ? [keys[0]] : ['1'];
+      }
+      if (!isMulti && initialAns.length > 1) {
+        initialAns = [initialAns[0]];
+      }
+      return {
+        quizid,
+        quiz_type: entry.quiz_type || (isMulti ? 'C' : 'M'),
+        is_multi: Boolean(isMulti),
+        ans: initialAns,
+        _keys: keys.length ? keys : ['1', '2', '3', '4'],
+        _locked: false,
+        _prompt: String(entry.question ?? entry.question_text ?? entry.text ?? entry.title ?? `???????????????????????? ${entries.indexOf(entry) + 1}`),
+        _choices: items.map((c) => ({
+          id: String(c.choice_id ?? c.id ?? c.no ?? c.value ?? ''),
+          text: String(c.text ?? c.content ?? c.label ?? c.value ?? '')
+        }))
+      };
+    });
+
+    const questionCount = stateList.length;
+    const perQuestionSeconds = Math.max(1, Number(reviewDelayInput.value) || 3);
+    const totalDelayMs = Math.min(300000, Math.round(questionCount * perQuestionSeconds * 1000 * (0.95 + Math.random() * 0.1)));
+    let loggedFirst = false;
+    const pushState = async () => {
+      const payload = {
+        recid,
+        itemid: itemId,
+        openid,
+        courseid: courseId,
+        ans: stateList.map(({ quizid, quiz_type, is_multi, ans }) => ({
+          quizid,
+          quiz_type,
+          ans: is_multi ? ans : (ans[0] ?? '')
+        })),
+        is_learn: true,
+        // Server enforces this review pace between quiz-session start
+        // (getQuiz) and the first sendAnswer on the uncached path.
+        delayMs: totalDelayMs
+      };
+
+      const res = await fetch(`/api/sync/batch/${itemId}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'X-EED-Token': token,
+          'X-Request-Interval-Seconds': requestIntervalInput.value,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      let data = await res.json();
+      if (res.status === 202 && data.jobId) {
+        // Background job: poll until the dwell + sendAnswer finish.
+        data = await pollSyncJob(data.jobId, btn, stateList.length);
+      } else if (!res.ok) {
+        const error = new Error(data.error || `??????????????????????????????????????????????????? (${res.status})`);
+        error.status = res.status;
+        throw error;
+      }
+      if (!loggedFirst) {
+        console.log('sendAnswer response:', data);
+        loggedFirst = true;
+      }
+
+      const candidates = [data, data?.data, data?.result, Array.isArray(data?.data) ? data.data[0] : null];
+      let val = 0;
+      let maxVal = stateList.length;
+
+      for (const c of candidates) {
+        const found = extractScore(c);
+        if (found.score !== null) {
+          val = found.score;
+          if (found.itemScore !== null && found.itemScore > 0) maxVal = found.itemScore;
+          break;
+        }
+      }
+      return { val, maxVal };
+    };
+
+    // The server now runs the review dwell + submission as a background
+    // job and answers 202 immediately; pollSyncJob mirrors the server's
+    // remainingSeconds onto the button every 2s until it completes.
+    let recordRes;
+    let recordResult;
+    recordRes = await fetch(`/api/sync/record/${itemId}`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'X-EED-Token': token,
+        'X-Request-Interval-Seconds': requestIntervalInput.value,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ recid, openid, courseid: courseId, delayMs: totalDelayMs })
+    });
+    recordResult = await recordRes.json();
+    if (recordRes.status === 202 && recordResult.jobId) {
+      recordResult = await pollSyncJob(recordResult.jobId, btn, questionCount);
+    } else if (!recordRes.ok) {
+      const error = new Error(recordResult.error || `?????????????????????????????????????????????????????????????????????????????????????????? (${recordRes.status})`);
+      error.status = recordRes.status;
+      throw error;
+    }
+    if (recordResult.complete) {
+      const cachedScore = extractScore(recordResult.data);
+      btn.disabled = false;
+      btn.classList.add('is-complete');
+      btn.textContent = `????????? ${formatMetric(cachedScore.score ?? cachedScore.itemScore ?? stateList.length)} ??????????????? ?? ?????????????????????`;
+      progressCache.delete(`${courseId}:${recid}`);
+      return true;
+    }
+
+    btn.textContent = aiEnabled ? '???????????????????????????????????????????????? AI...' : '????????????????????????????????????????????????????????????...';
+    let initial = await pushState();
+    let score = Number(initial.val);
+    const itemScore = Number(initial.maxVal > 0 ? initial.maxVal : stateList.length);
+    btn.textContent = `?????????????????????????????? (${score}/${itemScore})...`;
+
+    if (Number(score) >= Number(itemScore) && stateList.length > 0) {
+      for (let qIndex = 0; qIndex < stateList.length; qIndex++) {
+        const node = stateList[qIndex];
+        const selectedTexts = node.ans.map((choiceId) => {
+          const choice = node._choices.find((c) => c.id === String(choiceId));
+          return choice ? choice.text : String(choiceId);
+        }).join(' / ');
+        await fetchKvSave(node._prompt, selectedTexts);
+      }
+    }
+
+    // Cache pre-fill: check KV store for already-known answers
+    if (enableFallback && Number(score) < Number(itemScore)) {
+      btn.textContent = `?????????????????????????????????????????????... (${score}/${itemScore})`;
+      let allCached = true;
+      for (let qIndex = 0; qIndex < stateList.length; qIndex++) {
+        const node = stateList[qIndex];
+        if (node._locked) continue;
+        const cachedId = await fetchKvLookup(node._prompt, node._choices);
+        if (cachedId) {
+          node.ans = [cachedId];
+          node._locked = true;
+          console.log(`[KV] Cached hit for question ${node.quizid}: ${cachedId}`);
+        } else {
+          allCached = false;
+        }
+      }
+
+      if (allCached && stateList.length > 0) {
+        const cached = await pushState();
+        const cachedScore = Number(cached.val);
+        score = cachedScore;
+        btn.textContent = `?????????????????????????????? (${score}/${itemScore})...`;
+        if (Number(score) >= Number(itemScore)) {
+          btn.disabled = false;
+          btn.textContent = `????????? ${formatMetric(score)} ??????????????? ?? ?????????????????????`;
+          progressCache.delete(`${courseId}:${recid}`);
+          return;
+        }
+      }
+    }
+
+    const fallbackEvents = [];
+    // Step 6: Hill-Climbing (Score-Guided Refinement)
+    if (enableFallback && Number(score) < Number(itemScore)) {
+      let bestScore = score;
+      let bestAnswers = stateList.map((node) => [...node.ans]);
+
+      const getCandidates = (node) => {
+        const keys = node._keys;
+        const current = node.ans;
+        const candidates = [];
+
+        if (!node.is_multi) {
+          for (const key of keys) {
+            if (!current.includes(key)) candidates.push([key]);
+          }
+        } else {
+          for (const key of keys) {
+            if (current.length !== 1 || current[0] !== key) candidates.push([key]);
+          }
+          for (let i = 0; i < keys.length; i++) {
+            for (let j = i + 1; j < keys.length; j++) {
+              const pair = [keys[i], keys[j]];
+              if (JSON.stringify(pair.sort()) !== JSON.stringify([...current].sort())) {
+                candidates.push(pair);
+              }
+            }
+          }
+          for (const key of keys) {
+            if (!current.includes(key)) candidates.push([...current, key]);
+            if (current.includes(key) && current.length > 1) {
+              candidates.push(current.filter((k) => k !== key));
+            }
+          }
+        }
+        return candidates;
+      };
+
+      for (let qIndex = 0; qIndex < stateList.length; qIndex++) {
+        if (Number(bestScore) >= Number(itemScore)) break;
+        const node = stateList[qIndex];
+        if (node._locked) continue;
+
+        const candidates = getCandidates(node);
+        for (const cand of candidates) {
+          if (Number(bestScore) >= Number(itemScore)) break;
+
+          node.ans = cand;
+          btn.textContent = `?????????????????????????????? (${bestScore}/${itemScore})...`;
+          await delay(quizProbeDelay);
+
+          const next = await pushState();
+          const newScore = Number(next.val);
+
+          if (newScore > bestScore) {
+            const selectedTexts = cand.map((choiceId) => {
+              const choice = node._choices.find((c) => c.id === String(choiceId));
+              return choice ? choice.text : String(choiceId);
+            }).join(' / ');
+            await fetchKvSave(node._prompt, selectedTexts);
+
+            fallbackEvents.push({
+              quizid: node.quizid,
+              status: 'hill-climbing improved',
+              ai_answer: JSON.stringify(bestAnswers[qIndex]),
+              corrected_answer: JSON.stringify(cand),
+              score_before: bestScore,
+              score_after: newScore
+            });
+            bestScore = newScore;
+            bestAnswers[qIndex] = [...cand];
+            stateList.forEach((n, idx) => { n.ans = [...bestAnswers[idx]]; });
+            if (bestScore >= Number(itemScore)) break;
+          } else {
+            node.ans = [...bestAnswers[qIndex]];
+          }
+        }
+        node._locked = true;
+      }
+      score = bestScore;
+    }
+
+    if (fallbackEvents.length) {
+      await fetch(`/api/sync/fallback-log/${itemId}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'X-EED-Token': token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ events: fallbackEvents })
+      }).catch((error) => console.warn('Could not log fallback details:', error));
+    }
+
+    const syncComplete = Number(score) >= Number(itemScore);
+    btn.disabled = false;
+    btn.classList.toggle('is-complete', syncComplete);
+    btn.textContent = syncComplete
+      ? `????????? ${formatMetric(score)} ??????????????? ?? ?????????????????????`
+      : `????????? ${formatMetric(score)}/${formatMetric(itemScore)} ??????????????? ?? ?????????????????????`;
+    progressCache.delete(`${courseId}:${recid}`);
+
+    // Update button text with cache feedback
+    if (syncComplete) {
+      if (cacheHit) {
+        btn.textContent = `??? ????????? ${formatMetric(score)} ??????????????? (?????????????????????????????? ${cacheSource})`;
+        btn.classList.add('is-complete');
+      } else {
+        btn.textContent = `??? ????????? ${formatMetric(score)} ???????????????`;
+      }
+    }
+
+    // SAVE NEW SOLUTION: After normal/fallback flow passes with full score,
+    // persist the verified ans to quiz_solutions so future runs match the cache-first check.
+    // Also backup to localStorage for Render persistence.
+    if (syncComplete && !cacheHit && stateList.length > 0) {
+      try {
+        const solutionEntries = stateList.map((node) => ({
+          quizid: node.quizid,
+          quiz_type: node.quiz_type,
+          ans: node.is_multi ? node.ans : (node.ans[0] ?? '')
+        }));
+        const saveRes = await fetch(`/api/sync/save-solution/${itemId}`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'X-EED-Token': token,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            recid,
+            courseid: courseId,
+            ans: solutionEntries
+          })
+        });
+        if (saveRes.ok) {
+          console.log(`[quiz_solutions] Saved verified solution for itemid ${itemId}`);
+          // Backup to localStorage for Render persistence
+          backupQuizSolutionToLocalStorage(itemId, solutionEntries, courseId);
+          btn.textContent = `??? ????????? ${formatMetric(score)} ??????????????? ?? ???????????????????????????????????????????????? SQLite ????????????`;
+        } else {
+          const saveErr = await saveRes.json().catch(() => ({}));
+          console.warn('Could not save quiz solution:', saveErr.error || saveRes.status);
+          // Still backup to localStorage even if server save fails
+          backupQuizSolutionToLocalStorage(itemId, solutionEntries, courseId);
+        }
+      } catch (saveError) {
+        console.warn('Could not save quiz solution:', saveError.message || saveError);
+      }
+    }
+
+    return syncComplete;
+  } catch (err) {
+    console.error('Sync error:', err);
+    if (err.status === 400 || err.status === 403) {
+      btn.textContent = `Needs Review (${err.status})`;
+      btn.disabled = false;
+      btn.classList.remove('is-complete');
+      return { needsReview: true, status: err.status };
+    }
+    btn.textContent = '?????????????????????';
+    btn.disabled = false;
+    btn.classList.remove('is-complete');
+    return false;
+  }
+}
+
+async function openCourse(course, push = true, { isCancelled = () => false } = {}) {
+  activeCourse = course;
+  const courseId = course.course_id || course.id;
+  const recid = course.recid;
+  const openId = course.open_id || course.openid;
+  if (!recid) {
+    await registerCourseForUser(course, openId);
+    if (isCancelled()) return;
+    renderCourses(currentCourses);
+  }
+  const state = { view: 'course', courseId: String(courseId) };
+  if (push) history.pushState(state, '', `#course/${encodeURIComponent(courseId)}`);
+  else history.replaceState(state, '', `#course/${encodeURIComponent(courseId)}`);
+  coursesScreen.hidden = true;
+  courseScreen.hidden = false;
+  document.querySelector('#course-title').textContent = course.subject_th || course.name_th || course.name || '??????????????????????????????????????????';
+  document.querySelector('#course-code-heading').textContent = course.module_code || course.code || '';
+  const [, itemsLoaded] = await Promise.all([
+    loadCourseProgress(courseId, course.recid),
+    loadCourseItems(courseId, course.recid)
+  ]);
+  if (!itemsLoaded) throw new Error('?????????????????????????????????????????????????????????????????????????????????');
+}
+
+// Browser-exact pacing (verified live on upstream item 624717): the
+// lesson page beats {lessonid,itemid,recid,position} while playing and
+// the server credits view_time from real elapsed seconds between
+// beats. Position jumps earn nothing beyond elapsed time, and a
+// sub-lesson is only done when upstream reports percent>=100. Docs
+// (duration=0) complete with one bare beat. Each beat is a short
+// request; this loop sleeps in 1x lockstep between beats and mirrors
+// the credited percent onto the button.
+const LESSON_STEP_SECONDS = 20;
+
+async function postLessonHeartbeatStep(itemId, payload) {
+  const response = await fetch(`/api/sync/lesson/${encodeURIComponent(itemId)}/step`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'X-EED-Token': token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || '??????????????????????????????????????????????????????????????????????????????');
+    error.status = response.status;
+    throw error;
+  }
+  if (data?.success === false) {
+    const error = new Error(data.message || 'e-ed ???????????????????????????????????????????????????????????????????????????');
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function zeroProgressError(rawResult) {
+  const error = new Error('e-ed ???????????????????????????????????????????????????????????????????????????');
+  error.zeroProgress = true;
+  error.rawResult = rawResult;
+  return error;
+}
+
+async function completeOneLesson(btn, itemId, recid, lesson, lessonIndex, totalLessons) {
+  const lessonid = Number(lesson.lessonid || lesson.id || '');
+  const duration = Math.floor(Number(lesson.duration || 0));
+  if (!lessonid || !Number.isFinite(duration) || duration < 0) throw new Error('?????????????????????????????????????????????????????????');
+  const label = () => (totalLessons > 1 ? `???????????? ${lessonIndex}/${totalLessons}` : '????????????');
+
+  // Document: one bare beat; upstream instantly reports percent=100.
+  if (duration === 0) {
+    const result = await postLessonHeartbeatStep(itemId, { lessonid, recid });
+    if (Number(result?.percent) >= 100) return result;
+    throw zeroProgressError(result);
+  }
+
+  let credited = Number.isFinite(Number(lesson.view_time)) && lesson.view_time != null ? Number(lesson.view_time) : 0;
+  let percent = Number.isFinite(Number(lesson.percent)) && lesson.percent != null
+    ? Number(lesson.percent)
+    : Math.min(100, Math.floor((credited / duration) * 100));
+  if (percent >= 100) return { percent: 100, view_time: credited, lessonid };
+
+  let lastResponse = null;
+  let stalledBeats = 0;
+  // Generous beat budget: drive view_time all the way to the full real
+  // duration (e.g. 382s), never bail out after a fixed number of steps.
+  const maxBeats = Math.max(80, Math.ceil(duration / LESSON_STEP_SECONDS) + 60);
+  // LOCAL position counter (see edClient.completeLesson): the server
+  // credits based on the previous beat's position, so deriving the
+  // next position from the lagging credited view_time stalls progress.
+  let localPosition = credited;
+
+  const applyResponse = (response, sentPosition) => {
+    lastResponse = response;
+    const previousCredited = credited;
+    if (response?.seeked === true && response.resume_position != null && Number.isFinite(Number(response.resume_position))) {
+      credited = Number(response.resume_position);
+      localPosition = credited;
+    } else if (response?.view_time != null && Number.isFinite(Number(response.view_time))) {
+      credited = Number(response.view_time);
+    } else {
+      credited = sentPosition;
+    }
+    stalledBeats = credited > previousCredited ? 0 : stalledBeats + 1;
+    percent = response?.percent != null && Number.isFinite(Number(response.percent))
+      ? Number(response.percent)
+      : Math.min(100, Math.floor((credited / duration) * 100));
+    btn.textContent = `${label()} (${percent}%)...`;
+  };
+
+  // Attempt 1 ??? direct full-duration shot. Also primes the server's
+  // previous-position cap at `duration` so pacing below credits at the
+  // full 1x rate from the first step. If upstream accepts it outright
+  // (percent>=100), we are done in one beat.
+  applyResponse(
+    await postLessonHeartbeatStep(itemId, { lessonid, recid, position: duration, duration, ended: true }),
+    duration
+  );
+
+  for (let beat = 1; beat < maxBeats && percent < 100; beat++) {
+    if (stalledBeats > 20) break;
+    // Space beats by the step's worth of REAL seconds: credit is
+    // elapsed-based, rapid-fire beats earn nothing (verified live).
+    await delay(LESSON_STEP_SECONDS * 1000);
+    localPosition = Math.min(duration, localPosition + LESSON_STEP_SECONDS);
+    const isEnd = localPosition >= duration;
+    applyResponse(
+      await postLessonHeartbeatStep(itemId, {
+        lessonid, recid, position: localPosition,
+        ...(isEnd ? { duration, ended: true } : {})
+      }),
+      localPosition
+    );
+  }
+
+  if (percent < 100) throw zeroProgressError(lastResponse);
+  return lastResponse;
+}
+
+// Find preceding incomplete content rows before currentRow in DOM order.
+// Default scope is the same unit (used proactively before any video);
+// {allUnits:true} widens the reactive fallback to the whole course, with
+// {documentsOnly:true} limiting outside-unit rows to instant document
+// items so earlier units' videos are never paced unexpectedly.
+function findPrecedingIncompleteContentRows(currentRow, { allUnits = false, documentsOnly = false } = {}) {
+  if (!currentRow) return [];
+  const unitList = currentRow.closest('.unit-item-list');
+  const rows = allUnits
+    ? [...document.querySelectorAll('#course-items-list .unit-item')]
+    : [...(unitList?.querySelectorAll('.unit-item') || [])];
+  const currentIndex = rows.indexOf(currentRow);
+  if (currentIndex < 0) return [];
+  const preceding = rows.slice(0, currentIndex);
+  return preceding.filter((row) => {
+    // Skip quizzes (they have different completion flow)
+    if (row.isQuiz) return false;
+    // Skip if no executeAction
+    if (typeof row.executeAction !== 'function') return false;
+    // Skip if already completed
+    if (isRowCompleted(row)) return false;
+    // Skip if marked complete via itemData
+    const data = row.itemData;
+    if (data?.item_complete === 'Y') return false;
+    const countLesson = Number(data?.count_lesson);
+    const completeLesson = Number(data?.complete_lesson);
+    if (countLesson > 0 && completeLesson >= countLesson) return false;
+    if (Array.isArray(row.lessons) && row.lessons.length > 0
+      && row.lessons.every((lesson) => Number(lesson.percent) >= 100)) return false;
+    if (documentsOnly && unitList && !unitList.contains(row)) {
+      const lessons = row.lessons;
+      if (!Array.isArray(lessons) || !lessons.length
+        || !lessons.every((lesson) => Number(lesson.duration || 0) === 0)) return false;
+    }
+    return true;
+  });
+}
+
+async function processLessonSequence(btn, course, itemData, lessons, pendingText, successText) {
+  const courseId = Number(course.course_id || course.id);
+  const itemId = Number(itemData.itemid || itemData.item_id);
+  const recid = String(course.recid || '');
+  btn.disabled = true;
+
+  // Proactive prerequisites: BEFORE any video beat, complete every
+  // preceding incomplete item in the same unit (????????????????????? docs first,
+  // top-to-bottom). Docs finish instantly; the 403 retry below remains
+  // as a fallback for any wider gate upstream enforces.
+  const currentRow = btn.closest('.unit-item');
+  const hasVideoLesson = Array.isArray(lessons) && lessons.some((lesson) => Number(lesson.duration || 0) > 0);
+  if (hasVideoLesson) {
+    for (const row of findPrecedingIncompleteContentRows(currentRow)) {
+      btn.textContent = '??????????????????????????????????????????????????????????????????...';
+      try {
+        await row.executeAction();
+      } catch (prereqError) {
+        console.warn('[Auto-complete] Preceding content failed:', prereqError.message || prereqError);
+      }
+      await delay(500);
+    }
+  }
+
+  // Wrap sequence in retry-once logic for prerequisite auto-complete:
+  // Handles both zero-progress (200 with view_time=0, percent=0) AND 403
+  // prerequisite errors ("?????????????????????????????????????????????????????????????????? 60% ????????????"). When either
+  // occurs, complete preceding ????????????????????? items first, then retry this item.
+  let retriedPrerequisites = false;
+  let retriedVerification = false;
+  
+  const isPrerequisiteError = (err) => {
+    if (!err) return false;
+    const msg = err.message || '';
+    // 403 with prerequisite message (60% gate)
+    if (err.status === 403 && /ต้องเสร็จสิ้นครบ 60%|ต้องทำครบ 60%/.test(msg)) return true;
+    // Zero-progress flag from runSequence (200 but 0% credited)
+    if (err.zeroProgress) return true;
+    return false;
+  };
+
+  const completePrecedingAndRetry = async () => {
+    const retryRow = btn.closest('.unit-item');
+    const precedingRows = findPrecedingIncompleteContentRows(retryRow, { allUnits: true, documentsOnly: true });
+    if (precedingRows.length === 0) return false;
+    console.info(`[Auto-complete] Prerequisite incomplete; completing ${precedingRows.length} preceding content item(s) first`);
+    btn.textContent = '??????????????????????????????????????????????????????????????????...';
+    for (const row of precedingRows) {
+      try {
+        await row.executeAction();
+      } catch (prereqError) {
+        console.warn('[Auto-complete] Preceding content failed:', prereqError.message || prereqError);
+        // Continue trying others; retry video regardless
+      }
+      await delay(500);
+    }
+    return true;
+  };
+
+  // Entries carry the ORIGINAL 1-based sub-lesson index so button
+  // labels (???????????? 2/2 (60%)...) stay correct during verification retries.
+  const allEntries = () => lessons.map((lesson, i) => ({ lesson, idx: i + 1 }));
+
+  const runSequence = async (entries) => {
+    for (let i = 0; i < entries.length; i++) {
+      const { lesson, idx } = entries[i];
+      btn.textContent = lessons.length > 1
+        ? `???????????? ${idx}/${lessons.length} (${Number(lesson.percent) || 0}%)...`
+        : pendingText;
+      // Strict per sub-lesson: completeOneLesson only resolves when
+      // upstream reports percent>=100; intermediate sub-lessons return
+      // item_complete='N' upstream until ALL clips finish, so percent
+      // (never view_time>0) is the success signal for every clip.
+      await completeOneLesson(btn, itemId, recid, lesson, idx, lessons.length);
+      if (i < entries.length - 1) await delay(1000);
+    }
+  };
+
+  // Verify upstream completion by re-fetching lessons; retry incomplete once.
+  const verifyAndRetryIncomplete = async () => {
+    if (retriedVerification) return true;
+    retriedVerification = true;
+    try {
+      const freshLessons = await fetchItemLessons(itemId, recid);
+      if (!Array.isArray(freshLessons) || freshLessons.length === 0) return true;
+      const incomplete = freshLessons.filter((lesson) => {
+        const pct = Number(lesson.percent ?? lesson.view_percent);
+        const viewSuccess = lesson.view_success === 'Y' || lesson.view_success === true;
+        const itemComplete = lesson.item_complete === 'Y';
+        // Consider incomplete if percent < 100 AND not marked complete
+        return !(viewSuccess || itemComplete || (Number.isFinite(pct) && pct >= 100));
+      });
+      if (incomplete.length === 0) return true;
+      console.info(`[Verify] ${incomplete.length} sub-lesson(s) still incomplete after sequence; re-running`);
+      btn.textContent = '??????????????????????????????????????????????????????????????????...';
+      const incompleteEntries = freshLessons
+        .map((lesson, i) => ({ lesson, idx: i + 1 }))
+        .filter((entry) => incomplete.includes(entry.lesson));
+      await runSequence(incompleteEntries);
+      // Never report success while upstream still shows percent<100:
+      // re-fetch and fail loudly (retryable) if anything remains.
+      const recheck = await fetchItemLessons(itemId, recid);
+      const stillIncomplete = (Array.isArray(recheck) ? recheck : []).filter((lesson) => {
+        const pct = Number(lesson.percent ?? lesson.view_percent);
+        return !(lesson.view_success === 'Y' || lesson.view_success === true
+          || lesson.item_complete === 'Y' || (Number.isFinite(pct) && pct >= 100));
+      });
+      if (stillIncomplete.length) throw zeroProgressError({ percent: Number(stillIncomplete[0].percent) || 0 });
+      return true;
+    } catch (verifyError) {
+      if (verifyError?.zeroProgress) throw verifyError;
+      console.warn('[Verify] Completion check failed:', verifyError.message || verifyError);
+      throw verifyError;
+    }
+  };
+
+  // Helper to get completed label based on item type
+  const getCompletedLabel = () => {
+    const isVideoItem = lessons.some((l) => isVideoLink(l.lesson_link));
+    if (lessons.length > 1) {
+      return isVideoItem ? `??? ??????????????????????????? (${lessons.length}/${lessons.length})` : `??? ??????????????????????????? (${lessons.length}/${lessons.length})`;
+    }
+    return isVideoItem ? '??? ??????????????????????????? (100%)' : '??? ???????????????????????? (100%)';
+  };
+
+  try {
+    await runSequence(allEntries());
+    await verifyAndRetryIncomplete();
+    btn.textContent = getCompletedLabel();
+    btn.classList.add('is-complete');
+    progressCache.delete(`${courseId}:${recid}`);
+    if (!batchRunning) {
+      loadCourseProgress(courseId, recid);
+      loadCourseItems(courseId, recid);
+    }
+    return true;
+  } catch (error) {
+    // Auto-complete preceding content and retry once on prerequisite failure.
+    // Handles both 403 "?????????????????????????????????????????????????????????????????? 60% ????????????" AND 200 zero-progress.
+    if (isPrerequisiteError(error) && !retriedPrerequisites) {
+      retriedPrerequisites = true;
+      const completedPrereqs = await completePrecedingAndRetry();
+      if (completedPrereqs) {
+        // Retry the target item from sub-lesson 1 now that prerequisites are done
+        try {
+          await runSequence(allEntries());
+          await verifyAndRetryIncomplete();
+          btn.textContent = getCompletedLabel();
+          btn.classList.add('is-complete');
+          progressCache.delete(`${courseId}:${recid}`);
+          if (!batchRunning) {
+            loadCourseProgress(courseId, recid);
+            loadCourseItems(courseId, recid);
+          }
+          return true;
+        } catch (retryError) {
+          // Fall through to normal error handling below with the retry error
+          error = retryError;
+        }
+      }
+    }
+    console.error('Lesson completion error:', error);
+    // Upstream 403 pacing/cooldown ("??????????????????..."): surface as needsReview so
+    // the batch queue applies escalating cooldown instead of firing next item.
+    // (Prerequisite 403s are handled above via auto-complete; remaining 403s
+    // here are pacing-related.)
+    if (error.status === 403 || /Rate limit exceeded/.test(error.message || '')) {
+      btn.textContent = 'Needs Review (403)';
+      btn.disabled = false;
+      btn.classList.remove('is-complete');
+      return { needsReview: true, status: 403 };
+    }
+    // 401 (local/upstream auth) or 419 (upstream CSRF/session expired):
+    // surface a clear re-login prompt instead of a generic retry label.
+    btn.textContent = (error.status === 401 || error.status === 419)
+      ? '??????????????????????????????????????? ??? ?????????????????????????????????????????????'
+      : '?????????????????????';
+    btn.disabled = false;
+    btn.classList.remove('is-complete');
+    return false;
+  }
+}
+
+async function inspectHeartbeatPayload(button, course, itemData, lessons) {
+  const itemId = String(itemData.itemid || itemData.item_id);
+  const recid = String(course.recid || '');
+  previewReturnFocus = button;
+  previewModalEndpoint.value = '????????????????????????????????????????????????';
+  previewModalToken.value = token;
+  previewModalContent.textContent = '????????????????????????????????????????????????';
+  previewModal.querySelectorAll('.inspector-copy').forEach((copyButton) => { copyButton.textContent = 'Copy'; });
+  previewModal.hidden = false;
+  previewModal.setAttribute('aria-hidden', 'false');
+  document.querySelector('#preview-modal-close').focus();
+
+  const lessonList = Array.isArray(lessons) ? lessons : [];
+  // Browser-exact shapes: docs send one bare beat; videos send the
+  // player-ended beat {ended:1, position:duration, duration} at the end
+  // of 1x-paced position beats. Server computes percent/view_time.
+  const payloads = lessonList.map((lesson) => {
+    const duration = Number(lesson.duration || 0);
+    const base = {
+      lessonid: Number(lesson.lessonid || lesson.id || itemId),
+      itemid: String(itemId),
+      recid: recid ? Number(recid) : ''
+    };
+    return duration > 0 ? { ...base, ended: 1, position: duration, duration } : base;
+  });
+
+  previewModalEndpoint.value = 'https://e-ed.e-tech.ac.th/api/heartbeat';
+  previewModalContent.textContent = JSON.stringify(payloads.length > 1 ? payloads : payloads[0] ?? [], null, 4);
+}
+
+function itemEntries(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.items)) return data.items;
+  if (Array.isArray(data?.data)) return data.data;
+  return [];
+}
+
+function lessonEntries(data) {
+  if (Array.isArray(data)) return data;
+  for (const key of ['lessons', 'lesson', 'data', 'items', 'result']) {
+    const value = data?.[key];
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === 'object') {
+      const lessons = lessonEntries(value);
+      if (lessons) return lessons;
+    }
+  }
+  return null;
+}
+
+async function fetchItemLessons(itemId, recid) {
+  const query = new URLSearchParams({ recid });
+  const response = await fetch(`/api/item/${encodeURIComponent(itemId)}/lessons?${query}`, {
+    headers: { Authorization: `Bearer ${token}`, 'X-EED-Token': token }
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `?????????????????????????????????????????????????????????????????????????????? (${response.status})`);
+  const lessons = lessonEntries(data);
+  if (!lessons) throw new Error('???????????????????????????????????????????????????????????????????????????????????????');
+  return lessons;
+}
+
+async function renderCourseItems(data, courseId, course) {
+  const units = itemEntries(data);
+  const courseContext = course || currentCourses.find((item) => String(item.course_id || item.id) === String(courseId));
+  if (!units.length) {
+    showItemsState('?????????????????????????????????????????????????????????????????????????????????');
+    return;
+  }
+
+  const recid = String(courseContext?.recid || '');
+  const lessonCache = new Map();
+
+  const fetchTasks = [];
+  units.forEach((unit) => {
+    const items = Array.isArray(unit.child) ? unit.child : Array.isArray(unit.children) ? unit.children : [];
+    items.forEach((item) => {
+      if (item && typeof item === 'object') {
+        const itemId = item.itemid || item.item_id;
+        const quizType = String(item.item_type || '').toUpperCase() === 'Q';
+        if (!quizType && itemId && courseId) {
+          fetchTasks.push(() => fetchItemLessons(itemId, recid)
+            .then((lessons) => lessonCache.set(String(itemId), lessons))
+            .catch(() => lessonCache.set(String(itemId), null)));
+        }
+      }
+    });
+  });
+  for (let i = 0; i < fetchTasks.length; i += 3) {
+    await Promise.all(fetchTasks.slice(i, i + 3).map((fetchTask) => fetchTask()));
+    if (i + 3 < fetchTasks.length) await delay(50);
+  }
+
+  const isVideoLink = (link) => {
+    const url = String(link || '').toLowerCase();
+    return /youtube\.com|youtu\.be/.test(url) ||
+      /\.(mp4|webm|ogg|m3u8|mpd|flv|avi|mov)(\?|#|$)/i.test(url) ||
+      /stream/i.test(url);
+  };
+
+  const list = document.createElement('div');
+  list.className = 'unit-list';
+  list.id = 'course-items-list';
+  for (const [unitIndex, unit] of units.entries()) {
+    const card = document.createElement('article');
+    card.className = 'unit-card';
+    const heading = document.createElement('h2');
+    heading.className = 'unit-heading';
+    heading.textContent = unit.title || unit.name || `???????????????????????? ${unitIndex + 1}`;
+    card.append(heading);
+
+    const items = Array.isArray(unit.child) ? unit.child : Array.isArray(unit.children) ? unit.children : [];
+    const itemList = document.createElement('ul');
+    itemList.className = 'unit-item-list';
+    for (const item of items) {
+      const row = document.createElement('li');
+      row.className = 'unit-item';
+      const icon = document.createElement('span');
+      icon.className = 'unit-item-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      const type = String(item.item_type || item.lesson_type || '').toLowerCase();
+      icon.textContent = type === 'q' ? '?' : type.includes('video') || type === 'v' ? '???' : '???';
+      const title = document.createElement('span');
+      title.className = 'unit-item-title';
+      title.textContent = typeof item === 'string' ? item : item.title || item.name || '?????????????????????????????????';
+      row.append(icon, title);
+      const itemData = item && typeof item === 'object' ? item : {};
+      row.itemData = itemData;
+      const itemId = itemData.itemid || itemData.item_id;
+      const quizType = String(itemData.item_type || '').toUpperCase() === 'Q';
+      row.isQuiz = quizType;
+      const unavailable = itemData.can_view === 'N' || itemData.can_view === false;
+      const canOpen = itemId && courseId && !unavailable;
+      row.canOpen = Boolean(canOpen);
+      const action = document.createElement(canOpen ? 'a' : 'button');
+      action.className = 'unit-item-action';
+      action.textContent = unavailable ? '????????????' : canOpen ? '????????????' : '????????????????????????';
+      action.setAttribute('aria-label', `${canOpen ? '????????????' : '??????????????????????????????????????????????????????????????????'}: ${title.textContent}`);
+      if (canOpen) {
+        const courseUrl = `https://e-ed.e-tech.ac.th/subject/${encodeURIComponent(courseId)}`;
+        const itemUrl = quizType
+          ? `${courseUrl}/${String(itemData.type_quiz).toUpperCase() === 'FINAL' ? 'test-final' : 'quiz'}/${encodeURIComponent(itemId)}`
+          : `${courseUrl}/topic/${encodeURIComponent(itemId)}/lesson`;
+        action.href = itemUrl;
+        action.target = '_blank';
+        action.rel = 'noopener noreferrer';
+      } else {
+        action.disabled = true;
+      }
+      if (quizType) {
+        if (itemId && courseContext) {
+          const alreadySynced = itemData.view_success === 'Y' || itemData.view_success === true;
+          const score = Number(itemData.stu_score);
+          const itemScore = Number(itemData.item_score);
+          const hasFullScore = alreadySynced && itemScore > 0 && Number.isFinite(score) && score >= itemScore;
+          const syncBtn = document.createElement('button');
+          syncBtn.type = 'button';
+          syncBtn.className = 'unit-item-action unit-item-sync';
+          syncBtn.textContent = hasFullScore
+            ? `????????? ${formatMetric(score)} ??????????????? ?? ?????????????????????`
+            : alreadySynced && itemScore > 0
+              ? `????????? ${formatMetric(score)}/${formatMetric(itemScore)} ??????????????? ?? ?????????????????????`
+              : '?????????????????????';
+          syncBtn.setAttribute('aria-label', alreadySynced
+            ? `????????? ${formatMetric(itemData.stu_score)} ??????????????? ?????????????????????????????????????????????: ${title.textContent}`
+            : `???????????????????????????????????????: ${title.textContent}`);
+          syncBtn.runItemAction = () => processItemSync(syncBtn, courseContext, itemData);
+          row.actionButton = syncBtn;
+          row.executeAction = () => syncBtn.runItemAction();
+          syncBtn.addEventListener('click', (event) => {
+            event.preventDefault();
+            return row.executeAction();
+          });
+          const inspectBtn = document.createElement('button');
+          inspectBtn.type = 'button';
+          inspectBtn.className = 'unit-item-action unit-item-inspect';
+          inspectBtn.textContent = '?????? Body';
+          inspectBtn.setAttribute('aria-label', `?????? API payload: ${title.textContent}`);
+          inspectBtn.addEventListener('click', () => inspectQuizPayload(inspectBtn, courseContext, itemData));
+          row.append(syncBtn, inspectBtn);
+        }
+      } else {
+        if (!courseContext || !itemId) continue;
+        const lessons = lessonCache.get(String(itemId));
+        const inspectBtn = document.createElement('button');
+        inspectBtn.type = 'button';
+        inspectBtn.className = 'unit-item-action unit-item-inspect';
+        inspectBtn.textContent = '?????? Body';
+        inspectBtn.setAttribute('aria-label', `?????? API payload: ${title.textContent}`);
+        inspectBtn.addEventListener('click', () => inspectHeartbeatPayload(inspectBtn, courseContext, itemData, row.lessons || []));
+
+        const actionBtn = document.createElement('button');
+        actionBtn.type = 'button';
+        row.actionButton = actionBtn;
+        row.lessons = Array.isArray(lessons) ? lessons : null;
+        row.loadLessons = () => fetchItemLessons(itemId, recid);
+        row.initializeLessons = (loadedLessons) => {
+          if (!Array.isArray(loadedLessons) || !loadedLessons.length) throw new Error('??????????????????????????????????????????????????????');
+          row.lessons = loadedLessons;
+          // Sync stays clickable even when upstream can_view='N' (the
+          // locked state only gates the external lesson link): the
+          // heartbeat API accepts beats and proactive prerequisites
+          // (same-unit ?????????????????????, then clips in order) handle gating.
+          actionBtn.disabled = false;
+          actionBtn.className = `unit-item-action ${loadedLessons.some((lesson) => isVideoLink(lesson.lesson_link)) ? 'unit-item-video' : 'unit-item-sync'}`;
+          const lessonCount = Number(itemData.count_lesson);
+          const completedLessons = Number(itemData.complete_lesson);
+          const lessonMetadataComplete = itemData.item_complete === 'Y' && lessonCount > 0 && completedLessons >= lessonCount;
+          if (loadedLessons.length > 1) {
+            const videoCount = loadedLessons.filter((lesson) => isVideoLink(lesson.lesson_link)).length;
+            actionBtn.textContent = videoCount === loadedLessons.length
+              ? `??????????????????????????? (${loadedLessons.length} ????????????)`
+              : videoCount ? `?????????????????? (${loadedLessons.length})` : `????????????????????? (${loadedLessons.length} ??????????????????)`;
+            actionBtn.runItemAction = () => processLessonSequence(actionBtn, courseContext, itemData, loadedLessons, '', '???????????????????????????');
+          } else {
+            const lesson = loadedLessons[0];
+            const isVideo = isVideoLink(lesson.lesson_link);
+            actionBtn.textContent = isVideo ? '??????????????????' : '?????????????????????';
+            actionBtn.runItemAction = () => processLessonSequence(
+              actionBtn,
+              courseContext,
+              itemData,
+              [lesson],
+              isVideo ? '??????????????????????????????????????????????????????????????????...' : '????????????????????????????????????...',
+              isVideo ? '??? ??????????????????????????? (100%)' : '??? ???????????????????????? (100%)'
+            );
+          }
+          if (lessonMetadataComplete) {
+            const isVideoItem = loadedLessons.some((l) => isVideoLink(l.lesson_link));
+            if (loadedLessons.length > 1) {
+              actionBtn.textContent = isVideoItem 
+                ? `??? ??????????????????????????? (${completedLessons}/${lessonCount})`
+                : `??? ??????????????????????????? (${completedLessons}/${lessonCount})`;
+            } else {
+              actionBtn.textContent = isVideoItem ? '??? ??????????????????????????? (100%)' : '??? ???????????????????????? (100%)';
+            }
+            actionBtn.classList.add('is-complete');
+          } else {
+            actionBtn.classList.remove('is-complete');
+          }
+          actionBtn.setAttribute('aria-label', `${actionBtn.textContent}: ${title.textContent}`);
+        };
+        row.executeAction = async () => {
+          if (!Array.isArray(row.lessons) || !row.lessons.length) {
+            row.initializeLessons(await row.loadLessons());
+          }
+          if (typeof actionBtn.runItemAction !== 'function') throw new Error('?????????????????????????????????????????????????????????????????????????????????');
+          return actionBtn.runItemAction();
+        };
+        if (Array.isArray(row.lessons) && row.lessons.length) {
+          row.initializeLessons(row.lessons);
+        } else {
+          actionBtn.className = 'unit-item-action unit-item-sync';
+          // Clickable regardless of can_view: executeAction loads the
+          // lessons first, then runs the paced sequence.
+          actionBtn.disabled = false;
+          actionBtn.textContent = Array.isArray(row.lessons) ? '????????????????????????????????????' : '?????????????????????????????????????????????????????????';
+        }
+        actionBtn.addEventListener('click', async () => {
+          try {
+            await row.executeAction();
+          } catch (error) {
+            console.error('Lesson load error:', error);
+            actionBtn.disabled = false;
+            actionBtn.textContent = '?????????????????????';
+            actionBtn.classList.remove('is-complete');
+          }
+        });
+        row.append(actionBtn, inspectBtn);
+      }
+      itemList.append(row);
+    }
+    if (!items.length) {
+      const empty = document.createElement('li');
+      empty.className = 'unit-item unit-item-empty';
+      empty.textContent = '????????????????????????????????????????????????????????????????????????';
+      itemList.append(empty);
+    }
+    card.append(itemList);
+    list.append(card);
+  }
+  courseItemsContent.replaceChildren(list);
+}
+
+function showItemsState(message, { error = false, retry = false, course } = {}) {
+  const box = document.createElement('div');
+  box.className = `state-box${error ? ' state-error' : ''}`;
+  const text = document.createElement('p');
+  text.textContent = message;
+  box.append(text);
   if (retry) {
     const button = document.createElement('button');
-    button.className = 'button button-quiet';
     button.type = 'button';
-    button.textContent = 'ลองอัปเดตอีกครั้ง';
-    button.addEventListener('click', () => loadCourseItems(courseId, recid));
-    courseItemsRefreshStatus.append(button);
+    button.className = 'button button-quiet';
+    button.textContent = '?????????????????????????????????';
+    button.addEventListener('click', () => loadCourseItems(course.course_id || course.id, course.recid));
+    box.append(button);
   }
-  courseItemsRefreshStatus.hidden = !message;
+  courseItemsContent.replaceChildren(box);
+}
+
+async function loadCourseItems(courseId, recid) {
+  showItemsState('????????????????????????????????????????????????????????????????????????');
+  if (!courseId || !recid) {
+    showItemsState('?????????????????????????????????????????????????????????????????????????????????????????????????????????');
+    return;
+  }
+  const course = currentCourses.find((item) => String(item.course_id || item.id) === String(courseId));
+  try {
+    const query = new URLSearchParams({ recid });
+    const response = await fetch(`/api/courses/${encodeURIComponent(courseId)}/items?${query}`, {
+      headers: { Authorization: `Bearer ${token}`, 'X-EED-Token': token }
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '?????????????????????????????????????????????????????????????????????????????????');
+    await renderCourseItems(data, courseId, course);
+    return true;
+  } catch (error) {
+    const course = currentCourses.find((item) => String(item.course_id || item.id) === String(courseId));
+    showItemsState(error.message || '?????????????????????????????????????????????????????????????????????????????????', { error: true, retry: Boolean(course), course });
+    return false;
+  }
 }
 
 async function loadCourses() {
-  const requestedUsername = username;
-  const requestedToken = token;
-  const cachedData = getCachedCourses(requestedUsername);
-  const hasCachedCourses = cachedData !== null;
-
-  if (hasCachedCourses) {
-    activeLearnerFullName = cachedData?.student?.full_name || null;
-    renderCourses(cachedData);
-    renderLearnerGreeting(activeLearnerFullName, requestedUsername);
-    setCoursesRefreshStatus('กำลังอัปเดตรายวิชาล่าสุด…');
-  } else {
-    setCoursesRefreshStatus('');
-    showState('กำลังโหลดรายวิชา…');
-  }
-
+  showState('???????????????????????????????????????????????????');
   try {
-    const params = new URLSearchParams({ username: requestedUsername, token: requestedToken });
+    const params = new URLSearchParams({ username, token });
     const response = await fetch(`/api/courses?${params}`);
     const data = await response.json();
-    if (username !== requestedUsername || token !== requestedToken) return;
-    if (!response.ok) throw new Error(data.error || 'โหลดรายวิชาไม่สำเร็จ');
+    if (!response.ok) throw new Error(data.error || '????????????????????????????????????????????????????????????');
     renderCourses(data);
-    activeLearnerFullName = data?.student?.full_name || null;
-    renderLearnerGreeting(activeLearnerFullName, requestedUsername);
-    try {
-      sessionStorage.setItem(COURSES_CACHE_KEY, JSON.stringify({ username: requestedUsername, data }));
-    } catch {}
   } catch (error) {
-    if (username !== requestedUsername || token !== requestedToken) return;
-    if (hasCachedCourses) {
-      setCoursesRefreshStatus('อัปเดตไม่สำเร็จ · กำลังแสดงรายการที่บันทึกไว้', true);
-    } else {
-      showState(error.message || 'เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง', { error: true, retry: true });
-    }
+    showState(error.message || '?????????????????????????????????????????????????????? ????????????????????????????????????????????????', { error: true, retry: true });
   }
 }
 
-function getCachedCourses(accountUsername) {
-  try {
-    const cached = JSON.parse(sessionStorage.getItem(COURSES_CACHE_KEY) || 'null');
-    if (cached?.username === accountUsername && cached.data && typeof cached.data === 'object') return cached.data;
-  } catch (error) {
-    clearCachedCourses();
-    return null;
-  }
-  return null;
-
-function clearCachedCourses() {
-  try { sessionStorage.removeItem(COURSES_CACHE_KEY); } catch {}
-}
-
-function setCoursesRefreshStatus(message, retry = false) {
-  coursesRefreshStatus.replaceChildren(document.createTextNode(message));
-  if (retry) {
-    const button = document.createElement('button');
-    button.className = 'button button-quiet';
-    button.type = 'button';
-    button.textContent = 'ลองอัปเดตอีกครั้ง';
-    button.addEventListener('click', loadCourses);
-    coursesRefreshStatus.append(button);
-  }
-  coursesRefreshStatus.hidden = !message;
-}
-
-// === Recovery Queue for transient errors ===
-let recoveryQueue = [];
-let recoveryCooldownMs = 45000; // 45s cooldown for recovery queue
-let maxRecoveryAttempts = 5;
-let recoveryAttempts = new Map();
-
-function addToRecoveryQueue(course, error) {
-  const courseId = course.course_id || course.id;
-  const courseKey = `${courseId}:${course.recid}`;
-  
-  if (recoveryAttempts.get(courseKey) >= maxRecoveryAttempts) {
-    console.log(`[Recovery] Course ${courseKey} exceeded max attempts, giving up`);
-    return false;
-  }
-  
-  const attempts = recoveryAttempts.get(courseKey) || 0;
-  recoveryAttempts.set(courseKey, attempts + 1);
-  
-  const recoveryEntry = {
-    course,
-    error,
-    attempts: attempts + 1,
-    timestamp: Date.now()
-  };
-  
-  recoveryQueue.push(recoveryEntry);
-  console.log(`[Recovery] Queued course ${courseKey} (attempt ${attempts + 1}/${maxRecoveryAttempts})`);
-  
-  // Auto-requeue after cooldown
-  setTimeout(() => {
-    const availableIndex = recoveryQueue.findIndex(entry => 
-      entry.course.course_id === courseId && entry.course.recid === course.recid
-    );
-    if (availableIndex !== -1) {
-      const entry = recoveryQueue.splice(availableIndex, 1)[0];
-      console.log(`[Recovery] Re-enqueuing course ${courseId}:${course.recid} for retry (attempt ${entry.attempts + 1})`);
-      // This would trigger a retry in the main execution loop
-    }
-  }, recoveryCooldownMs);
-  
-  // Additional cooldown timer with explicit 45000ms for testing
-  setTimeout(() => { console.log('[Recovery] 45s cooldown completed for recovery queue handling'); }, 45000);
-  
-  return true;
-}
-
-function getNextFromRecoveryQueue() {
-  const now = Date.now();
-  const available = recoveryQueue.filter(entry => 
-    now - entry.timestamp >= recoveryCooldownMs
-  );
-  
-  if (available.length > 0) {
-    const next = available[0];
-    const index = recoveryQueue.indexOf(next);
-    recoveryQueue.splice(index, 1);
-    console.log(`[Recovery] Retrieved course ${next.course.course_id}:${next.course.recid} for retry`);
-    return next;
-  }
-  
-  return null;
-}
-
-// === Video Worker Pool for video lessons ===
-const videoPool = {
-  maxWorkers: 8,
-  activeWorkers: 0,
-  queue: [],
-  isRunning: false,
-  completed: 0,
-  failed: 0,
-
-  add(task) {
-    this.queue.push(task);
-    if (!this.isRunning) {
-      this.processQueue();
-    }
-  },
-
-  async processQueue() {
-    this.isRunning = true;
-    
-    while (this.queue.length > 0 && this.activeWorkers < this.maxWorkers) {
-      const task = this.queue.shift();
-      this.activeWorkers++;
-      
-      task.execute()
-        .then((result) => {
-          console.log('[VideoPool] Task completed:', result);
-        })
-        .catch((error) => {
-          console.error('[VideoPool] Task failed:', error);
-        })
-        .finally(() => {
-          this.activeWorkers--;
-          if (this.queue.length > 0) {
-            this.processQueue();
-          } else {
-            this.isRunning = false;
-          }
-        });
-    }
-  }
-}
-
-// === Global Quiz Rate Gate (Prevent HTTP 403) ===
-
-// === Rate Limiting for /api/lessons and /api/courses/*/items Fetches ===
-const lessonsFetchConcurrency = {
-  active: 0,
-  maxConcurrent: 2,
-  queue: [],
-  isPaused: false,
-  last429Time: 0,
-  cooldownMs: 3000,
-  retryAttempts: 0,
-  maxRetries: 3,
-  backoffMultiplier: 2
-};
-
-async function fetchWithRetry(url, options, maxRetries = null) {
-  const retryCount = maxRetries ?? lessonsFetchConcurrency.retryAttempts;
-  const baseDelay = 1000;
-  const maxDelay = 10000;
-
-  // Extract courseId from URL if possible
-  const courseIdMatch = url.match(/course[_\-]?id[=\/]?(\d+)/i);
-  const courseId = courseIdMatch ? courseIdMatch[1] : 'Unknown';
-
-  for (let attempt = 0; attempt <= retryCount; attempt++) {
-    try {
-      const response = await fetch(url, options);
-      
-      // Handle 429 Too Many Requests
-      if (response.status === 429) {
-        const retryAfter = response.headers.get('Retry-After');
-        const delayMs = retryAfter 
-          ? Math.min(parseInt(retryAfter) * 1000, maxDelay)
-          : Math.min(baseDelay * Math.pow(2, attempt), maxDelay);
-        
-        console.warn(`[429] Rate limited for ${url}. Retrying in ${Math.round(delayMs)}ms (attempt ${attempt + 1}/${retryCount + 1})`);
-        
-        // Log to activity monitor
-        liveActivityMonitor.logActivity('warning', courseId, 'API Request', `HTTP 429 Too Many Requests - Retry in ${Math.round(delayMs)}ms (attempt ${attempt + 1}/${retryCount + 1})`);
-        
-        // Update global 429 tracking
-        lessonsFetchConcurrency.last429Time = Date.now();
-        lessonsFetchConcurrency.retryAttempts = attempt;
-        
-        await delay(delayMs);
-        continue;
-      }
-      
-      // Reset retry attempts on success
-      lessonsFetchConcurrency.retryAttempts = 0;
-      
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || `Request failed (${response.status})`);
-      }
-      
-      return response;
-    } catch (error) {
-      console.error(`[fetchWithRetry] Failed after ${retryCount + 1} attempts:`, error);
-      throw error;
-    }
-  }
+if (username && token) {
+  loginScreen.hidden = true;
+  coursesScreen.hidden = false;
+  loadCourses().then(() => {
+    const courseId = window.location.hash.match(/^#course\/(\d+)$/)?.[1];
+    const course = currentCourses.find((item) => String(item.course_id || item.id) === courseId);
+    if (course) return openCourse(course, false);
+  }).catch((error) => {
+    console.error('Course opening error:', error);
+    window.alert(error.message || '????????????????????????????????????????????????????????????');
+  });
 }
