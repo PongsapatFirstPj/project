@@ -1,5 +1,6 @@
 ﻿const loginScreen = document.querySelector('#login-screen');
 const coursesScreen = document.querySelector('#courses-screen');
+const activityScreen = document.querySelector('#activity-screen');
 const loginForm = document.querySelector('#login-form');
 const loginButton = document.querySelector('#login-button');
 const loginMessage = document.querySelector('#login-message');
@@ -25,6 +26,57 @@ let currentCourses = [];
 const progressCache = new Map();
 let username = savedAuth?.username || '';
 let token = savedAuth?.token || '';
+
+// === Live Activity Monitor ===
+class liveActivityMonitor {
+  constructor() {
+    this.currentView = 'courses';
+    this.init();
+  }
+
+  init() {
+    // Tab switching
+    document.getElementById('courses-tab').addEventListener('click', () => this.switchTab('courses'));
+    document.getElementById('activity-tab').addEventListener('click', () => this.switchTab('activity'));
+  }
+
+  switchTab(view) {
+    const coursesTab = document.getElementById('courses-tab');
+    const activityTab = document.getElementById('activity-tab');
+    const coursesScreen = document.getElementById('courses-screen');
+    const activityScreen = document.getElementById('activity-screen');
+
+    if (view === 'courses') {
+      coursesTab.setAttribute('aria-selected', 'true');
+      activityTab.setAttribute('aria-selected', 'false');
+      coursesScreen.hidden = false;
+      activityScreen.hidden = true;
+    } else {
+      coursesTab.setAttribute('aria-selected', 'false');
+      activityTab.setAttribute('aria-selected', 'true');
+      coursesScreen.hidden = true;
+      activityScreen.hidden = false;
+      this.loadActivityData();
+    }
+    this.currentView = view;
+  }
+
+  async loadActivityData() {
+    // Placeholder for activity data loading
+    const kpiActive = document.getElementById('activity-kpi-active');
+    const kpiCompleted = document.getElementById('activity-kpi-completed');
+    const kpiPending = document.getElementById('activity-kpi-pending');
+    const kpiErrors = document.getElementById('activity-kpi-errors');
+
+    kpiActive.textContent = '0';
+    kpiCompleted.textContent = '0';
+    kpiPending.textContent = '0';
+    kpiErrors.textContent = '0';
+  }
+}
+
+// Initialize live activity monitor
+new liveActivityMonitor();
 
 function closePreviewModal() {
   previewModal.hidden = true;
@@ -745,7 +797,7 @@ async function processItemSync(btn, course, itemData, itemsPayload) {
     const syncComplete = Number(score) >= Number(itemScore);
     btn.disabled = false;
     btn.textContent = syncComplete
-      ? `ได้ ${formatMetric(score)} คะแนน · เริ่มทำ`
+      ? `✓ เสร็จแล้ว · ได้ ${formatMetric(score)} คะแนน`
       : `ได้ ${formatMetric(score)}/${formatMetric(itemScore)} คะแนน · ลองใหม่`;
     progressCache.delete(`${courseId}:${recid}`);
   } catch (err) {
@@ -952,12 +1004,24 @@ async function renderCourseItems(data, courseId, course) {
       if (quizType) {
         if (itemId && courseContext) {
           const alreadySynced = itemData.view_success === 'Y' || itemData.view_success === true;
+          const score = Number(itemData.stu_score);
+          const itemScore = Number(itemData.item_score);
+          const hasFullScore = alreadySynced && itemScore > 0 && Number.isFinite(score) && score >= itemScore;
+          
           const syncBtn = document.createElement('button');
           syncBtn.type = 'button';
           syncBtn.className = 'unit-item-action unit-item-sync';
-          syncBtn.textContent = alreadySynced
-            ? `ได้ ${formatMetric(itemData.stu_score)} คะแนน · เริ่มทำ`
-            : 'เริ่มทำ';
+          
+          if (hasFullScore) {
+            syncBtn.textContent = `✓ เสร็จแล้ว · ได้ ${formatMetric(score)} คะแนน`;
+            syncBtn.classList.add('is-complete');
+          } else if (alreadySynced && itemScore > 0) {
+            syncBtn.textContent = `✓ เสร็จแล้ว · ได้ ${formatMetric(score)}/${formatMetric(itemScore)} คะแนน`;
+            syncBtn.classList.add('is-complete');
+          } else {
+            syncBtn.textContent = `ได้ ${formatMetric(itemData.stu_score)} คะแนน · เริ่มทำ`;
+          }
+          
           syncBtn.setAttribute('aria-label', alreadySynced
             ? `ได้ ${formatMetric(itemData.stu_score)} คะแนน เริ่มทำอีกครั้ง: ${title.textContent}`
             : `เริ่มทำรายการ: ${title.textContent}`);
@@ -998,7 +1062,22 @@ async function renderCourseItems(data, courseId, course) {
         actionBtn.type = 'button';
         actionBtn.className = `unit-item-action ${lessons.some((lesson) => isVideoLink(lesson.lesson_link)) ? 'unit-item-video' : 'unit-item-sync'}`;
         actionBtn.disabled = !canOpen;
-        if (lessons.length > 1) {
+        
+        const lessonCount = Number(itemData.count_lesson);
+        const completedLessons = Number(itemData.complete_lesson);
+        const lessonMetadataComplete = itemData.item_complete === 'Y' && lessonCount > 0 && completedLessons >= lessonCount;
+        
+        if (lessonMetadataComplete) {
+          const isVideoItem = lessons.some((l) => isVideoLink(l.lesson_link));
+          if (lessons.length > 1) {
+            actionBtn.textContent = isVideoItem 
+              ? `✓ ดูคลิปครบแล้ว (${completedLessons}/${lessonCount})`
+              : `✓ เรียนจบแล้ว (${completedLessons}/${lessonCount})`;
+          } else {
+            actionBtn.textContent = isVideoItem ? '✓ ดูคลิปแล้ว (100%)' : '✓ เรียนจบแล้ว (100%)';
+          }
+          actionBtn.classList.add('is-complete');
+        } else if (lessons.length > 1) {
           const videoCount = lessons.filter((lesson) => isVideoLink(lesson.lesson_link)).length;
           actionBtn.textContent = videoCount === lessons.length
             ? `ดูทั้งหมด (${lessons.length} คลิป)`
