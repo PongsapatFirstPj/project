@@ -64,6 +64,6 @@ app.use(express.static(path.join(__dirname, 'public')));
 const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => {
   console.log(`http://localhost:${port}`);
-  console.log(`Gemini model: ${edClient.GEMINI_MODEL}`);
-  console.log(`Gemini API key: ${process.env.GEMINI_API_KEY ? 'configured' : 'missing'}`);
+  console.log(`AI provider: ${edClient.AI_PROVIDER} (${edClient.AI_MODEL})`);
+  console.log(`AI API key: ${edClient.AI_KEY_CONFIGURED ? 'configured' : 'missing'}`);
 });

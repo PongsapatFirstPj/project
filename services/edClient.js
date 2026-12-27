@@ -10,6 +10,14 @@ const TERM = 2;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || '';
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+// OpenRouter wins when both of its settings are present; otherwise Gemini.
+const USE_OPENROUTER = Boolean(OPENROUTER_API_KEY && OPENROUTER_MODEL);
+const AI_PROVIDER = USE_OPENROUTER ? 'OpenRouter' : 'Gemini';
+const AI_MODEL = USE_OPENROUTER ? OPENROUTER_MODEL : GEMINI_MODEL;
+const AI_KEY_CONFIGURED = Boolean(USE_OPENROUTER || GEMINI_API_KEY);
 const ENABLE_AI_SOLVER = String(process.env.ENABLE_AI_SOLVER || 'false').trim().toLowerCase() === 'true';
 const ENABLE_FALLBACK = String(process.env.ENABLE_FALLBACK ?? 'true').trim().toLowerCase() === 'true';
 const QUIZ_PROBE_DELAY_MS = Math.max(0, Number(process.env.QUIZ_PROBE_DELAY_MS) || 700);
@@ -84,7 +92,7 @@ async function fetchImageAsBase64(url) {
     if (image.length > 8 * 1024 * 1024) throw new Error('image exceeds 8 MB');
     return { inlineData: { mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType, data: image.toString('base64') } };
   } catch (err) {
-    console.warn(`[Gemini image] Skipped ${url}: ${err.message}`);
+    console.warn(`[AI image] Skipped ${url}: ${err.message}`);
     return null;
   }
 }
@@ -636,7 +644,7 @@ function setLearnProgress(itemId, recid, elapsedSeconds, token) {
 }
 
 async function callGemini(parts, itemId) {
-  if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY not configured');
+  if (!GEMINI_API_KEY) throw new Error('No AI key configured: set OPENROUTER_API_KEY and OPENROUTER_MODEL, or GEMINI_API_KEY');
   const url = `${GEMINI_BASE_URL}/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
   const response = await fetch(url, {
     method: 'POST',
@@ -681,6 +689,38 @@ async function callGemini(parts, itemId) {
     throw new UpstreamError(502, 'Gemini ตัดคำตอบเพราะเกินขีดจำกัด output token');
   }
   return candidate?.content?.parts?.map((part) => part.text || '').join('') || '';
+}
+
+// The same request as callGemini, in the OpenAI-compatible format.
+async function callOpenRouter(parts, itemId) {
+  const content = parts.map((part) => (part.inlineData
+    ? { type: 'image_url', image_url: { url: `data:${part.inlineData.mimeType};base64,${part.inlineData.data}` } }
+    : { type: 'text', text: part.text }));
+  content.push({ type: 'text', text: '\n\nReply with a JSON array only, one object per question: [{"question_id":"...","choice_ids":["..."]}]' });
+  const response = await fetch(OPENROUTER_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
+    // Room for a reasoning model to think before it answers.
+    body: JSON.stringify({ model: OPENROUTER_MODEL, messages: [{ role: 'user', content }], temperature: 0.1, max_tokens: 16384 }),
+    signal: AbortSignal.timeout(120000)
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.error) {
+    const upstream = response.ok ? Number(body.error.code) || 502 : response.status;
+    const message = `OpenRouter ${upstream}: ${body?.error?.message || 'request failed'}`;
+    console.error(`[OpenRouter item ${itemId}] ${message}`);
+    // The page reads 401 as a lost e-ed login and 403 as a locked quiz.
+    throw new UpstreamError([401, 402, 403].includes(upstream) ? 502 : upstream, message);
+  }
+  const choice = body?.choices?.[0];
+  if (choice?.finish_reason === 'length') {
+    throw new UpstreamError(502, 'OpenRouter ตัดคำตอบเพราะเกินขีดจำกัด output token');
+  }
+  const text = String(choice?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  // Keep the array itself: there is no response schema to rule out prose around it.
+  const start = text.indexOf('[');
+  const end = text.lastIndexOf(']');
+  return start >= 0 && end > start ? text.slice(start, end + 1) : text;
 }
 
 function extractQuizQuestions(quizData) {
@@ -759,7 +799,7 @@ async function solveQuizWithGemini(questions, itemId) {
     }
   }
 
-  console.log(`[Gemini item ${itemId}] Questions and choices sent:`);
+  console.log(`[${AI_PROVIDER} item ${itemId}] Questions and choices sent:`);
   console.log(JSON.stringify(questions.map((question) => ({
     question_id: question.question_id,
     question_text: question.question_text,
@@ -773,9 +813,9 @@ async function solveQuizWithGemini(questions, itemId) {
       image_urls: imageUrls
     }))
   })), null, 2));
-  console.log(`[Gemini item ${itemId}] Images attached: ${JSON.stringify(attachedImages)}`);
+  console.log(`[${AI_PROVIDER} item ${itemId}] Images attached: ${JSON.stringify(attachedImages)}`);
 
-  const response = await callGemini(parts, itemId);
+  const response = await (USE_OPENROUTER ? callOpenRouter : callGemini)(parts, itemId);
   const cleaned = response.replace(/```json\n?/gi, '').replace(/```\n?/g, '').trim();
   try {
     const answers = JSON.parse(cleaned);
@@ -787,12 +827,12 @@ async function solveQuizWithGemini(questions, itemId) {
     })) {
       throw new Error('Response does not contain valid choice_ids for each question');
     }
-    console.log(`[Gemini item ${itemId}] AI predictions:`);
+    console.log(`[${AI_PROVIDER} item ${itemId}] AI predictions:`);
     console.log(JSON.stringify(answers, null, 2));
     return answers;
   } catch (parseErr) {
-    console.error(`[Gemini item ${itemId}] Invalid answer JSON: ${parseErr.message}`);
-    throw new UpstreamError(502, `Gemini returned invalid JSON: ${parseErr.message}`);
+    console.error(`[${AI_PROVIDER} item ${itemId}] Invalid answer JSON: ${parseErr.message}`);
+    throw new UpstreamError(502, `${AI_PROVIDER} returned invalid JSON: ${parseErr.message}`);
   }
 }
 
@@ -831,4 +871,4 @@ function getQuizAnswers(itemId, courseid) {
   return solution.ansJson;
 }
 
-module.exports = { getAvatar, login, getCourses, registerCourse, getProgressPercent, getCourseItems, getQuiz, getOnlyItem, beginQuizSession, getQuizAnswerEndpoint, getItemLessons, completeLesson, buildHeartbeatSteps, buildLessonHeartbeatPayload, sendLessonHeartbeat, sendHeartbeat, sendQuizAnswer, setLearnProgress, getQuizWithAnswers, kvFindCachedId, kvSaveCachedPair, getQuizAnswers, parseTargetPercent, GEMINI_MODEL, ENABLE_AI_SOLVER, ENABLE_FALLBACK, QUIZ_PROBE_DELAY_MS };
+module.exports = { getAvatar, login, getCourses, registerCourse, getProgressPercent, getCourseItems, getQuiz, getOnlyItem, beginQuizSession, getQuizAnswerEndpoint, getItemLessons, completeLesson, buildHeartbeatSteps, buildLessonHeartbeatPayload, sendLessonHeartbeat, sendHeartbeat, sendQuizAnswer, setLearnProgress, getQuizWithAnswers, kvFindCachedId, kvSaveCachedPair, getQuizAnswers, parseTargetPercent, AI_PROVIDER, AI_MODEL, AI_KEY_CONFIGURED, ENABLE_AI_SOLVER, ENABLE_FALLBACK, QUIZ_PROBE_DELAY_MS };
