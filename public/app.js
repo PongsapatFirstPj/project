@@ -1379,7 +1379,8 @@ async function imageReady(image) {
   return image.complete && image.naturalWidth > 0;
 }
 
-// The photo cropped to a square (html2canvas has no object-fit), or null.
+// The photo cropped to a square, or null. html2canvas has no object-fit, so this
+// does what object-fit: cover; object-position: center 20% would.
 async function loadAvatar(userId) {
   try {
     const response = await fetch(`/api/proxy-avatar/${encodeURIComponent(userId)}`);
@@ -1393,7 +1394,7 @@ async function loadAvatar(userId) {
       const canvas = document.createElement('canvas');
       canvas.width = side;
       canvas.height = side;
-      canvas.getContext('2d').drawImage(photo, (photo.naturalWidth - side) / 2, (photo.naturalHeight - side) / 2, side, side, 0, 0, side, side);
+      canvas.getContext('2d').drawImage(photo, (photo.naturalWidth - side) / 2, (photo.naturalHeight - side) * 0.2, side, side, 0, 0, side, side);
       return canvas.toDataURL('image/png');
     } finally {
       URL.revokeObjectURL(url);
