@@ -2018,15 +2018,11 @@ async function processItemSync(btn, course, itemData, itemsPayload) {
       return complete || { needsReview: true, reason: `ส่งแล้วแต่ยังไม่ได้คะแนนเต็ม: ${btn.textContent}` };
     }
 
-    // Nothing saved for this quiz: only the AI solver can produce answers.
+    // Nothing saved for this quiz: answer with the AI solver when it is on,
+    // otherwise with the first choice of each question.
     const configData = await loadSyncConfig();
-    if (configData.aiEnabled !== true) {
-      btn.textContent = 'ยังไม่มีคำตอบที่บันทึกไว้';
-      await delay(3000);
-      btn.textContent = originalLabel;
-      btn.disabled = false;
-      return { needsReview: true, reason: 'ยังไม่มีคำตอบที่บันทึกไว้ จึงไม่ได้ส่ง' };
-    }
+    const aiEnabled = configData.aiEnabled === true;
+    if (!aiEnabled) btn.onLessonProgress?.('ไม่มีคำตอบที่บันทึกไว้ ส่งด้วยตัวเลือกแรกของแต่ละข้อ');
     const enableFallback = configData.enableFallback === true;
 
     const itemRes = await apiFetch(`/api/sync/quiz/${itemId}?${new URLSearchParams({ recid, itemid: itemId, openid, courseid: courseId })}`, {
@@ -2048,24 +2044,26 @@ async function processItemSync(btn, course, itemData, itemsPayload) {
       throw new Error('ไม่พบข้อมูลรายการ');
     }
 
-    // Step 2: Get AI-solved answers from Gemini via the backend
-    btn.textContent = 'กำลังขอคำตอบจาก AI...';
-    const solveRes = await apiFetch(`/api/sync/solve/${itemId}`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ recid, openid, courseid: courseId })
-    });
-
+    // Step 2: AI answers from the backend; without them every question keeps its default.
     let answerMap = {};
-    if (solveRes.ok) {
-      const solveData = await solveRes.json();
-      answerMap = solveData.answerMap || {};
-    } else {
-      const errData = await solveRes.json().catch(() => ({}));
-      throw httpError(errData.error || 'ไม่สามารถขอคำตอบจาก AI ได้', solveRes.status);
+    if (aiEnabled) {
+      btn.textContent = 'กำลังขอคำตอบจาก AI...';
+      const solveRes = await apiFetch(`/api/sync/solve/${itemId}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ recid, openid, courseid: courseId })
+      });
+
+      if (solveRes.ok) {
+        const solveData = await solveRes.json();
+        answerMap = solveData.answerMap || {};
+      } else {
+        const errData = await solveRes.json().catch(() => ({}));
+        throw httpError(errData.error || 'ไม่สามารถขอคำตอบจาก AI ได้', solveRes.status);
+      }
     }
 
     const extractScore = (obj) => {
@@ -2157,19 +2155,21 @@ async function processItemSync(btn, course, itemData, itemsPayload) {
       const candidates = [data, data?.data, data?.result, Array.isArray(data?.data) ? data.data[0] : null];
       let val = 0;
       let maxVal = stateList.length;
+      let scored = false;
 
       for (const c of candidates) {
         const found = extractScore(c);
         if (found.score !== null) {
           val = found.score;
+          scored = true;
           if (found.itemScore !== null && found.itemScore > 0) maxVal = found.itemScore;
           break;
         }
       }
-      return { val, maxVal };
+      return { val, maxVal, scored };
     };
 
-    // Step 5: Single submission with AI-selected answers
+    // Step 5: Submit the chosen answers
     btn.textContent = 'กำลังส่งคำตอบ...';
     let initial = await pushState();
     let score = Number(initial.val);
@@ -2178,7 +2178,8 @@ async function processItemSync(btn, course, itemData, itemsPayload) {
 
     const fallbackEvents = [];
     // Step 6: Hill-Climbing (Score-Guided Refinement)
-    if (enableFallback && Number(score) < Number(itemScore)) {
+    // Without a score there is nothing to learn from another submission.
+    if (enableFallback && initial.scored && Number(score) < Number(itemScore)) {
       let bestScore = score;
       let bestAnswers = stateList.map((node) => [...node.ans]);
 
