@@ -364,6 +364,51 @@ main:has(> #login-screen:not([hidden])) > .view-switcher { display: none; }
 
 footer { display: flex; justify-content: space-between; gap: 16px; padding: 18px max(24px, (100% - 1180px) / 2); color: var(--ink-soft); font-size: 14px; }
 
+/* Pace inputs beside the video target */
+.pace-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.pace-settings input { width: 84px; min-height: 44px; background: var(--page); }
+
+/* Unfinished run from before a reload */
+.run-resume-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 14px 16px; background: #fdf0cf; border-left: 5px solid #b47d00; }
+.run-resume-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Search and status filter */
+.course-finder { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; }
+.course-finder input { flex: 1 1 260px; width: auto; background: var(--page); }
+.course-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.course-filter button { min-height: 40px; padding: 4px 14px; background: var(--page); border: 1.5px solid var(--edge); border-radius: 999px; font-size: 14px; font-weight: 600; }
+.course-filter button[aria-pressed='true'] { color: #fff; background: var(--ink); border-color: var(--ink); }
+.course-match-count { flex-basis: 100%; color: var(--ink-soft); font-size: 14px; }
+.course-empty { margin-top: 20px; }
+
+/* Effective pace */
+.activity-pace-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; font-size: 15px; }
+.cooldown-badge { padding: 2px 10px; color: #6b4a00; background: #fdf0cf; border-radius: 4px; font-weight: 600; }
+
+/* Needs-review queue */
+.review-queue { margin-top: 20px; padding: 18px 22px; background: var(--page); border-radius: 3px; }
+.review-queue-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.review-queue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.review-count { display: inline-block; min-width: 24px; padding: 0 7px; color: #fff; background: var(--danger); border-radius: 999px; font: 600 14px/24px var(--text); text-align: center; vertical-align: middle; }
+.review-queue-list { max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.review-queue-list li { padding: 10px 0; border-top: 1.5px solid var(--rule); overflow-wrap: anywhere; }
+.review-queue-list li:first-child { margin-top: 12px; }
+.review-queue-list strong { display: block; font-weight: 600; }
+.review-queue-list span { display: block; color: var(--ink-soft); font-size: 14px; }
+
+/* All-accounts overview */
+.accounts-overview { margin-bottom: 26px; }
+.accounts-overview-scroll { margin-top: 8px; overflow-x: auto; }
+.accounts-overview table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 14px; }
+.accounts-overview th, .accounts-overview td { padding: 8px 10px; border-bottom: 1.5px solid var(--rule); text-align: left; vertical-align: middle; }
+.accounts-overview th { color: var(--ink-soft); font-weight: 600; }
+.accounts-overview td small { display: block; color: var(--ink-soft); }
+.accounts-overview .button { white-space: nowrap; font-size: 14px; }
+.status-badge { display: inline-block; padding: 2px 10px; color: var(--ink-soft); background: #eef2f3; border-radius: 4px; font-weight: 600; white-space: nowrap; }
+.status-badge.done { color: var(--done); background: var(--done-wash); }
+.status-badge.pending { color: #6b4a00; background: #fdf0cf; }
+.status-badge.error { color: var(--danger); background: var(--danger-wash); }
+
 @media (max-width: 1080px) {
   .course-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .unit-list { grid-template-columns: minmax(0, 1fr); }
@@ -388,6 +433,8 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 18px
   .courses-heading-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .courses-heading-actions .button { padding-inline: 8px; }
   .video-target-selector, .learner-greeting { grid-column: 1 / -1; }
+  .pace-settings { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 96px; }
+  .pace-settings input { width: 100%; }
   .video-target-select { flex: 1; width: 0; }
   #logout-button { grid-column: 1 / -1; margin: 0; }
   .course-controls-buttons { width: 100%; }

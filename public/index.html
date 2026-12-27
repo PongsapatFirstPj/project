@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chonburi&family=IBM+Plex+Sans+Thai+Looped:wght@400;600&display=swap">
-    <link rel="stylesheet" href="/style.css?v=20261227-restore">
+    <link rel="stylesheet" href="/style.css?v=20261227-features">
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -25,7 +25,7 @@
       <!-- View Switcher Tabs -->
       <nav class="view-switcher" role="tablist" aria-label="มุมมองการทำงาน">
         <button id="courses-tab" class="view-switcher-tab" role="tab" aria-selected="true" aria-controls="courses-screen" type="button">รายวิชาของฉัน</button>
-        <button id="activity-tab" class="view-switcher-tab" role="tab" aria-selected="false" aria-controls="activity-screen" type="button">สถานะการทำงานสด</button>
+        <button id="activity-tab" class="view-switcher-tab" role="tab" aria-selected="false" aria-controls="activity-screen" type="button">สถานะการทำงานสด <span id="review-tab-count" class="review-count" hidden></span></button>
       </nav>
 
       <section id="login-screen" class="screen login-screen" aria-labelledby="login-title">
@@ -58,6 +58,12 @@
                 <option value="100">ดูจบครบเต็ม (100%)</option>
               </select>
             </div>
+            <div class="pace-settings">
+              <label for="request-interval-seconds">ช่วงห่างคำขอ (วินาที)</label>
+              <input id="request-interval-seconds" type="number" min="0" max="60" step="0.1" value="1.2" inputmode="decimal">
+              <label for="review-delay-seconds">เวลาทบทวน (วินาที/ข้อ)</label>
+              <input id="review-delay-seconds" type="number" min="1" max="30" step="0.5" value="3" inputmode="decimal">
+            </div>
             <button id="run-all-courses-btn" class="button button-quiet" type="button">รันทุกวิชาตามลำดับ</button>
             <button id="run-parallel-courses-btn" class="button button-quiet" type="button">ทำทุกวิชาพร้อมกัน</button>
             <button id="skip-current-course-btn" class="button button-quiet" type="button" hidden>ข้ามวิชานี้</button>
@@ -66,9 +72,27 @@
           </div>
         </div>
         <div class="term-banner"><div><span class="term-label">กำลังแสดงรายวิชา</span><strong>ภาคเรียนที่ 2 ปีการศึกษา 2569</strong></div></div>
+        <div id="run-resume-banner" class="run-resume-banner" role="status" hidden>
+          <p id="run-resume-text"></p>
+          <div class="run-resume-actions">
+            <button id="run-resume-button" class="button button-primary" type="button">ทำต่อจากที่ค้างไว้</button>
+            <button id="run-discard-button" class="button button-quiet" type="button">ทิ้งคิวที่ค้าง</button>
+          </div>
+        </div>
         <div id="courses-refresh-status" class="courses-refresh-status" role="status" aria-live="polite" hidden></div>
         <div id="all-courses-batch-status" class="all-courses-batch-status" role="status" aria-live="polite" hidden></div>
         
+        <div class="course-finder">
+          <input id="course-search" type="search" placeholder="ค้นหารหัสวิชา หรือชื่อวิชา..." aria-label="ค้นหารหัสวิชา หรือชื่อวิชา" autocomplete="off">
+          <div id="course-filter" class="course-filter" role="group" aria-label="กรองตามสถานะ">
+            <button type="button" data-course-filter="all" aria-pressed="true">ทั้งหมด <span></span></button>
+            <button type="button" data-course-filter="incomplete" aria-pressed="false">ยังไม่เสร็จ (&lt;100%) <span></span></button>
+            <button type="button" data-course-filter="done" aria-pressed="false">เสร็จแล้ว (100%) <span></span></button>
+            <button type="button" data-course-filter="unregistered" aria-pressed="false">ยังไม่ลงทะเบียน <span></span></button>
+          </div>
+          <p id="course-match-count" class="course-match-count" role="status" aria-live="polite"></p>
+        </div>
+
         <!-- Course Selection Controls -->
         <div id="course-selection-controls" class="course-controls">
           <div class="course-controls-text">
@@ -84,12 +108,17 @@
         </div>
         
         <div id="courses-content" class="courses-content" aria-live="polite"></div>
+        <p id="course-empty" class="state-box course-empty" hidden>ไม่พบรายวิชาที่ตรงกับเงื่อนไข</p>
       </section>
 
       <!-- Live Activity Monitor Screen -->
       <section id="activity-screen" class="screen activity-screen" aria-labelledby="activity-title" hidden>
         <div class="activity-heading">
           <div><h1 id="activity-title">สถานะการทำงานสด</h1><p class="intro">ติดตามความก้าวหน้าของวิชาและกิจกรรมแบบเรียลไทม์</p></div>
+          <div class="activity-pace-summary">
+            <span id="activity-pace" role="status" aria-live="polite"></span>
+            <span id="activity-cooldown" class="cooldown-badge" hidden></span>
+          </div>
         </div>
 
         <!-- Summary KPI Row -->
@@ -120,6 +149,17 @@
             หยุดการทำงาน
           </button>
         </div>
+
+        <section id="review-queue" class="review-queue" aria-labelledby="review-queue-title">
+          <div class="review-queue-header">
+            <h2 id="review-queue-title">ต้องตรวจสอบ <span id="review-count" class="review-count">0</span></h2>
+            <div class="review-queue-actions">
+              <button id="review-retry" class="button button-quiet" type="button" disabled>ลองใหม่ทั้งหมดที่พลาด</button>
+              <button id="review-clear" class="button button-quiet" type="button" disabled>ล้างรายการ</button>
+            </div>
+          </div>
+          <ul id="review-queue-list" class="review-queue-list"></ul>
+        </section>
 
         <!-- Active Courses & Current Lesson Cards -->
         <div id="activity-courses" class="activity-courses" aria-live="polite">
@@ -174,6 +214,10 @@
           <button id="accounts-modal-close" class="modal-close-button" type="button" aria-label="ปิด">✕</button>
         </div>
         <div class="modal-body">
+          <section class="accounts-overview" aria-labelledby="accounts-overview-title">
+            <h3 id="accounts-overview-title">ภาพรวมทุกบัญชี</h3>
+            <div id="accounts-overview" class="accounts-overview-scroll" aria-live="polite"></div>
+          </section>
           <div class="accounts-forms">
             <form id="account-single-form" class="accounts-form">
               <h3>เพิ่มบัญชี</h3>
