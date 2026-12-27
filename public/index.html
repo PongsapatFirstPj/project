@@ -8,8 +8,8 @@
     <meta name="robots" content="noindex, nofollow">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chonburi&family=IBM+Plex+Sans+Thai+Looped:wght@400;600&display=swap">
-    <link rel="stylesheet" href="/style.css?v=20261227-features">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chonburi&family=IBM+Plex+Sans+Thai+Looped:wght@400;600&family=Prompt:wght@400;500;600;700&display=swap">
+    <link rel="stylesheet" href="/style.css?v=20261227-avatar">
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -22,6 +22,13 @@
     </header>
 
     <main>
+      <div id="session-banner" class="session-banner" role="alert" hidden>
+        <p><strong>เซสชันหมดอายุ (401) — หยุดคิวชั่วคราวแล้ว</strong>เข้าสู่ระบบด้วยบัญชีเดิมอีกครั้ง (หรือผ่าน Dashboard) เพื่อรับโทเคนใหม่ แล้วกด "รันต่อจากจุดเดิม"</p>
+        <div class="run-resume-actions">
+          <button id="session-login" class="button button-primary" type="button">เข้าสู่ระบบใหม่</button>
+          <button id="session-resume" class="button button-quiet" type="button" disabled>รันต่อจากจุดเดิม</button>
+        </div>
+      </div>
       <!-- View Switcher Tabs -->
       <nav class="view-switcher" role="tablist" aria-label="มุมมองการทำงาน">
         <button id="courses-tab" class="view-switcher-tab" role="tab" aria-selected="true" aria-controls="courses-screen" type="button">รายวิชาของฉัน</button>
@@ -285,6 +292,63 @@
         </div>
         <div class="modal-footer">
           <button id="preview-modal-close-btn" class="button button-quiet" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+    <div id="shot-modal" class="modal-overlay" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="shot-title">
+      <div class="modal-card shot-modal-card">
+        <div class="modal-header">
+          <h2 id="shot-title">รูปความก้าวหน้า</h2>
+          <button id="shot-close" class="modal-close-button" type="button" aria-label="ปิด">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="accounts-help">ถ้าไม่ดาวน์โหลดอัตโนมัติ ให้กดค้างที่รูปแล้วเลือกบันทึกรูปภาพ</p>
+          <img id="shot-preview" alt="รูปความก้าวหน้าในการเรียน">
+        </div>
+        <div class="modal-footer">
+          <a id="shot-save" class="button button-primary">ดาวน์โหลดรูป</a>
+        </div>
+      </div>
+    </div>
+    <!-- Drawn off screen and captured with html2canvas. -->
+    <div class="shot-stage" aria-hidden="true">
+      <div id="progress-shot" class="progress-shot">
+        <div class="shot-header"></div>
+        <img class="shot-logo" src="/assets/logo.png" alt="">
+        <img class="shot-home" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='104' height='92' viewBox='0 0 26 23'%3E%3Cpath fill='%23272d7c' d='M13 0 26 11.2 23.9 13.6 22 12v10.2c0 .5-.3.8-.8.8H16v-7h-6v7H4.800c-.5 0-.8-.3-.8-.8V12l-1.9 1.600L0 11.200z'/%3E%3C/svg%3E">
+        <div class="shot-year-label">Year</div>
+        <div class="shot-select shot-year"><span data-shot="year"></span></div>
+        <div class="shot-slash">/</div>
+        <div class="shot-select shot-term"><span data-shot="term"></span></div>
+        <img class="shot-chevron shot-chevron-year" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='24' viewBox='0 0 9 6'%3E%3Cpath fill='none' stroke='%231b1f4b' stroke-width='1.8' d='M1 1l3.5 3.5L8 1'/%3E%3C/svg%3E">
+        <img class="shot-chevron shot-chevron-term" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='24' viewBox='0 0 9 6'%3E%3Cpath fill='none' stroke='%231b1f4b' stroke-width='1.8' d='M1 1l3.5 3.5L8 1'/%3E%3C/svg%3E">
+        <img class="shot-avatar" alt="">
+        <img class="shot-caret" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='20' viewBox='0 0 8 5'%3E%3Cpath fill='%236b7280' d='M0 0h8L4 5z'/%3E%3C/svg%3E">
+        <div class="shot-sub"></div>
+        <div class="shot-course"><span class="shot-code" data-shot="code"></span><span class="shot-title" data-shot="title"></span></div>
+        <div class="shot-burger"><i></i><i></i><i></i></div>
+        <div class="shot-heading">ความก้าวหน้าในการเรียน</div>
+        <div class="shot-box shot-box-topics">
+          <div class="shot-strip">
+            <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='68' height='56' viewBox='0 0 17 14'%3E%3Cpath fill='%2316a34a' d='M0 1.500C2.500-.2 5.500-.2 8 1.400V14c-2.500-1.400-5.500-1.400-8 0zM9 1.400C11.500-.2 14.500-.2 17 1.500V14c-2.500-1.400-5.500-1.400-8 0z'/%3E%3C/svg%3E">
+            <span>หัวข้อการเรียน</span>
+          </div>
+          <div class="shot-divider"></div>
+          <div class="shot-value shot-left" data-shot="topics"></div>
+          <div class="shot-label shot-left">จำนวน</div>
+          <div class="shot-value shot-right shot-green" data-shot="topicPercent"></div>
+          <div class="shot-label shot-right">ความก้าวหน้า</div>
+        </div>
+        <div class="shot-box shot-box-score">
+          <div class="shot-strip">
+            <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='52' viewBox='0 0 14 13'%3E%3Cpath fill='%2316a34a' d='M0 6h3.600v7H0zM5.200 0h3.600v13H5.200zM10.400 3H14v10h-3.600z'/%3E%3C/svg%3E">
+            <span>คะแนน</span>
+          </div>
+          <div class="shot-divider"></div>
+          <div class="shot-value shot-left" data-shot="score"></div>
+          <div class="shot-label shot-left">คะแนนรวม</div>
+          <div class="shot-value shot-right shot-green" data-shot="scorePercent"></div>
+          <div class="shot-label shot-right">คิดเป็น</div>
         </div>
       </div>
     </div>

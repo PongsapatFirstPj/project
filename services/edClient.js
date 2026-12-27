@@ -110,6 +110,32 @@ function extractImageUrls(value, field = '') {
   return [...new Set(urls)];
 }
 
+const AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const AVATAR_MAX_BYTES = 3 * 1024 * 1024;
+
+// The student's photo, sharpest width first; null when e-ed has none to give.
+// The endpoint is public, so no token or cookie is sent.
+async function getAvatar(userId) {
+  for (const width of [120, 50]) {
+    const url = `${UPSTREAM_BASE}/api/avatar/${encodeURIComponent(userId)}?width=${width}`;
+    try {
+      const response = await fetch(url, {
+        headers: { 'User-Agent': USER_AGENT, Accept: 'image/*' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(8000)
+      });
+      const type = response.headers.get('content-type') || '';
+      console.log(`[Avatar] userId=${userId} url=${url} status=${response.status} content-type=${type || '-'}`);
+      if (!response.ok || !AVATAR_TYPES.includes(type.split(';')[0].trim().toLowerCase())) continue;
+      const body = Buffer.from(await response.arrayBuffer());
+      if (body.length && body.length <= AVATAR_MAX_BYTES) return { type, body };
+    } catch (error) {
+      console.log(`[Avatar] userId=${userId} url=${url} failed: ${error.message}`);
+    }
+  }
+  return null;
+}
+
 async function login(username, password) {
   const body = await request(`${UPSTREAM_BASE}/api/login`, {
     method: 'POST',
@@ -807,4 +833,4 @@ function getQuizAnswers(itemId, courseid) {
   return solution.ansJson;
 }
 
-module.exports = { login, getCourses, registerCourse, getProgressPercent, getCourseItems, getQuiz, getOnlyItem, beginQuizSession, getQuizAnswerEndpoint, getItemLessons, completeLesson, buildHeartbeatSteps, buildLessonHeartbeatPayload, sendLessonHeartbeat, sendHeartbeat, sendQuizAnswer, setLearnProgress, getQuizWithAnswers, kvFindCachedId, kvSaveCachedPair, getQuizAnswers, parseTargetPercent, GEMINI_MODEL, ENABLE_AI_SOLVER, ENABLE_FALLBACK, QUIZ_PROBE_DELAY_MS };
+module.exports = { getAvatar, login, getCourses, registerCourse, getProgressPercent, getCourseItems, getQuiz, getOnlyItem, beginQuizSession, getQuizAnswerEndpoint, getItemLessons, completeLesson, buildHeartbeatSteps, buildLessonHeartbeatPayload, sendLessonHeartbeat, sendHeartbeat, sendQuizAnswer, setLearnProgress, getQuizWithAnswers, kvFindCachedId, kvSaveCachedPair, getQuizAnswers, parseTargetPercent, GEMINI_MODEL, ENABLE_AI_SOLVER, ENABLE_FALLBACK, QUIZ_PROBE_DELAY_MS };

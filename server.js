@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const authRoutes = require('./routes/auth');
 const accountsRoutes = require('./routes/accounts');
+const avatarRoutes = require('./routes/avatar');
 const courseRoutes = require('./routes/courses');
 const syncRoutes = require('./routes/sync');
 const edClient = require('./services/edClient');
@@ -44,6 +45,7 @@ app.use(compression());
 app.use(express.json());
 app.use('/api', authRoutes);
 app.use('/api', accountsRoutes);
+app.use('/api', avatarRoutes);
 app.use('/api', courseRoutes);
 app.use('/api', syncRoutes);
 
