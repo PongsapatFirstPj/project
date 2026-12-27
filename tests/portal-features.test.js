@@ -22,9 +22,10 @@ const courses = [
   { course_id: 3, module_code: '30204-2001', subject_th: 'บัญชี', subject_en: 'Accounting' }
 ];
 
-test('snapshot counts finished courses and averages over every course', () => {
+test('snapshot counts every course but averages only the registered ones', () => {
   const { summarizeCourses } = helpers();
-  assert.deepStrictEqual(summarizeCourses(courses), { completed: 1, total: 3, percent: 55 });
+  assert.deepStrictEqual(summarizeCourses(courses), { completed: 1, total: 3, percent: 82 });
+  assert.deepStrictEqual(summarizeCourses([courses[2]]), { completed: 0, total: 1, percent: 0 });
   assert.deepStrictEqual(summarizeCourses([]), { completed: 0, total: 0, percent: 0 });
 });
 

@@ -290,13 +290,13 @@ function writeJson(storage, key, value) {
   try { storage.setItem(key, JSON.stringify(value)); } catch {}
 }
 
-// A course counts as finished at 100%; unregistered ones count as 0%.
+// A course counts as finished at 100%; the average covers registered courses only.
 function summarizeCourses(courses) {
-  const percents = courses.map((course) => (course.recid ? Number(course.percent) || 0 : 0));
+  const percents = courses.filter((course) => course.recid).map((course) => Number(course.percent) || 0);
   return {
     completed: percents.filter((percent) => percent >= 100).length,
     total: courses.length,
-    percent: courses.length ? Math.round(percents.reduce((sum, percent) => sum + percent, 0) / courses.length) : 0
+    percent: percents.length ? Math.round(percents.reduce((sum, percent) => sum + percent, 0) / percents.length) : 0
   };
 }
 
