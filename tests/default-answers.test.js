@@ -10,13 +10,13 @@ const end = appSource.indexOf('function openCourse(', start);
 const quiz = [1, 2].map((id) => ({ quizid: id, choice: [{ choice_id: 'a' }, { choice_id: 'b' }] }));
 
 // Runs the real processItemSync against stand-ins for the page.
-function setup({ saved = null, config = { aiEnabled: false, enableFallback: false }, score } = {}) {
+function setup({ saved = null, config = { aiEnabled: false, enableFallback: false }, score, entries = quiz } = {}) {
   const calls = [];
   const submitted = [];
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
   const request = async (url, options) => {
     calls.push(url.split('?')[0]);
-    if (url.startsWith('/api/sync/quiz/')) return reply(quiz);
+    if (url.startsWith('/api/sync/quiz/')) return reply(entries);
     if (url.startsWith('/api/sync/batch/')) {
       submitted.push(JSON.parse(options.body));
       return reply({ jobId: 'j' }, 202);
@@ -81,4 +81,10 @@ test('without a score from e-ed nothing is submitted again', async () => {
   const result = await run();
   assert.strictEqual(submitted.length, 1);
   assert.strictEqual(result.needsReview, true);
+});
+
+test('a question listed twice is submitted once', async () => {
+  const { run, submitted } = setup({ score: () => 2, entries: [...quiz, ...quiz] });
+  await run();
+  assert.deepStrictEqual(submitted[0].ans.map((entry) => entry.quizid), ['1', '2']);
 });

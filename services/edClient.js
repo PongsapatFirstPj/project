@@ -688,7 +688,43 @@ async function callGemini(parts, itemId) {
   if (candidate?.finishReason === 'MAX_TOKENS') {
     throw new UpstreamError(502, 'Gemini ตัดคำตอบเพราะเกินขีดจำกัด output token');
   }
-  return candidate?.content?.parts?.map((part) => part.text || '').join('') || '';
+  const text = candidate?.content?.parts?.map((part) => part.text || '').join('') || '';
+  const answers = readAnswers(text);
+  if (!answers) {
+    logBadReply('Gemini', itemId, response.status, candidate?.finishReason, text);
+    throw new UpstreamError(502, replyProblem(text, candidate?.finishReason));
+  }
+  return answers;
+}
+
+// The array of answers inside a model's reply, or null when there is none to read.
+function readAnswers(text) {
+  const body = String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```(?:json)?/gi, '');
+  // From the first opening bracket to the last closing one: drops any prose around it.
+  const start = body.search(/[[{]/);
+  const end = Math.max(body.lastIndexOf(']'), body.lastIndexOf('}'));
+  if (start < 0 || end < start) return null;
+  try {
+    const value = JSON.parse(body.slice(start, end + 1));
+    if (Array.isArray(value)) return value;
+    if (value?.question_id != null) return [value];
+    return Object.values(value).find(Array.isArray) || null;
+  } catch {
+    return null;
+  }
+}
+
+// What came back, for the log: both ends of the text, never the whole of a long one.
+function logBadReply(provider, itemId, status, finishReason, content) {
+  const text = String(content ?? '');
+  const shown = text.length > 600 ? `${text.slice(0, 400)} …[${text.length - 600} chars]… ${text.slice(-200)}` : text;
+  console.error(`[${provider} item ${itemId}] Unusable reply: HTTP ${status}, finish_reason=${finishReason}, content=${JSON.stringify(shown)}`);
+}
+
+function replyProblem(content, finishReason) {
+  if (finishReason === 'length') return 'คำตอบจาก AI ถูกตัดเพราะยาวเกินขีดจำกัด';
+  if (!String(content || '').trim()) return 'AI ไม่ได้ส่งคำตอบกลับมา';
+  return 'อ่านคำตอบจาก AI ไม่ได้ (ไม่ใช่ JSON ที่สมบูรณ์)';
 }
 
 // The same request as callGemini, in the OpenAI-compatible format.
@@ -697,30 +733,41 @@ async function callOpenRouter(parts, itemId) {
     ? { type: 'image_url', image_url: { url: `data:${part.inlineData.mimeType};base64,${part.inlineData.data}` } }
     : { type: 'text', text: part.text }));
   content.push({ type: 'text', text: '\n\nReply with a JSON array only, one object per question: [{"question_id":"...","choice_ids":["..."]}]' });
-  const response = await fetch(OPENROUTER_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
-    // Room for a reasoning model to think before it answers.
-    body: JSON.stringify({ model: OPENROUTER_MODEL, messages: [{ role: 'user', content }], temperature: 0.1, max_tokens: 16384 }),
-    signal: AbortSignal.timeout(120000)
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.error) {
-    const upstream = response.ok ? Number(body.error.code) || 502 : response.status;
-    const message = `OpenRouter ${upstream}: ${body?.error?.message || 'request failed'}`;
-    console.error(`[OpenRouter item ${itemId}] ${message}`);
-    // The page reads 401 as a lost e-ed login and 403 as a locked quiz.
-    throw new UpstreamError([401, 402, 403].includes(upstream) ? 502 : upstream, message);
+
+  let problem;
+  // Thinking shares the output budget, so the second try turns it off.
+  for (const reasoning of [{ effort: 'low' }, { enabled: false }]) {
+    const response = await fetch(OPENROUTER_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: OPENROUTER_MODEL, messages: [{ role: 'user', content }], temperature: 0.1, max_tokens: 16384, reasoning }),
+      signal: AbortSignal.timeout(120000)
+    });
+    const raw = await response.text();
+    let body = null;
+    try { body = JSON.parse(raw); } catch { /* logged below */ }
+    if (!response.ok || body?.error) {
+      const upstream = response.ok ? Number(body.error.code) || 502 : response.status;
+      const message = `OpenRouter ${upstream}: ${body?.error?.message || 'request failed'}`;
+      console.error(`[OpenRouter item ${itemId}] ${message}`);
+      // The page reads 401 as a lost e-ed login and 403 as a locked quiz.
+      throw new UpstreamError([401, 402, 403].includes(upstream) ? 502 : upstream, message);
+    }
+    const choice = body?.choices?.[0];
+    const text = choice?.message?.content;
+    const answers = choice?.finish_reason === 'length' ? null : readAnswers(text);
+    if (answers) return answers;
+    problem = replyProblem(text, choice?.finish_reason);
+    // A reply that is not the expected JSON at all is shown as it arrived.
+    logBadReply('OpenRouter', itemId, response.status, choice?.finish_reason, body ? text : raw);
   }
-  const choice = body?.choices?.[0];
-  if (choice?.finish_reason === 'length') {
-    throw new UpstreamError(502, 'OpenRouter ตัดคำตอบเพราะเกินขีดจำกัด output token');
-  }
-  const text = String(choice?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-  // Keep the array itself: there is no response schema to rule out prose around it.
-  const start = text.indexOf('[');
-  const end = text.lastIndexOf(']');
-  return start >= 0 && end > start ? text.slice(start, end + 1) : text;
+  throw new UpstreamError(502, `${problem} (ลองแล้ว 2 ครั้ง)`);
+}
+
+// Keeps the first item for each key, in the original order.
+function uniqueBy(list, key) {
+  const seen = new Set();
+  return list.filter((item) => !seen.has(key(item)) && seen.add(key(item)));
 }
 
 function extractQuizQuestions(quizData) {
@@ -815,31 +862,28 @@ async function solveQuizWithGemini(questions, itemId) {
   })), null, 2));
   console.log(`[${AI_PROVIDER} item ${itemId}] Images attached: ${JSON.stringify(attachedImages)}`);
 
-  const response = await (USE_OPENROUTER ? callOpenRouter : callGemini)(parts, itemId);
-  const cleaned = response.replace(/```json\n?/gi, '').replace(/```\n?/g, '').trim();
-  try {
-    const answers = JSON.parse(cleaned);
-    if (!Array.isArray(answers) || answers.length !== questions.length || answers.some((answer) => {
-      const question = questions.find((item) => item.question_id === String(answer?.question_id));
-      let ids = answer?.choice_ids || answer?.choice_id;
-      if (!Array.isArray(ids)) ids = ids != null ? [String(ids)] : [];
-      return !question || ids.some((id) => !question.choices.some((choice) => choice.choice_id === String(id)));
-    })) {
-      throw new Error('Response does not contain valid choice_ids for each question');
-    }
-    console.log(`[${AI_PROVIDER} item ${itemId}] AI predictions:`);
-    console.log(JSON.stringify(answers, null, 2));
-    return answers;
-  } catch (parseErr) {
-    console.error(`[${AI_PROVIDER} item ${itemId}] Invalid answer JSON: ${parseErr.message}`);
-    throw new UpstreamError(502, `${AI_PROVIDER} returned invalid JSON: ${parseErr.message}`);
+  const replied = await (USE_OPENROUTER ? callOpenRouter : callGemini)(parts, itemId);
+  // Some replies list every question twice; the first answer for each one counts.
+  const answers = uniqueBy(replied, (answer) => String(answer?.question_id));
+  const invalid = answers.length !== questions.length || answers.some((answer) => {
+    const question = questions.find((item) => item.question_id === String(answer?.question_id));
+    let ids = answer?.choice_ids || answer?.choice_id;
+    if (!Array.isArray(ids)) ids = ids != null ? [String(ids)] : [];
+    return !question || ids.some((id) => !question.choices.some((choice) => choice.choice_id === String(id)));
+  });
+  if (invalid) {
+    logBadReply(AI_PROVIDER, itemId, 200, 'stop', JSON.stringify(replied));
+    throw new UpstreamError(502, `คำตอบจาก AI ไม่ครบทุกข้อหรือมีตัวเลือกที่ไม่มีอยู่จริง (${answers.length}/${questions.length} ข้อ)`);
   }
+  console.log(`[${AI_PROVIDER} item ${itemId}] AI predictions:`);
+  console.log(JSON.stringify(answers, null, 2));
+  return answers;
 }
 
 async function getQuizWithAnswers(itemId, token, session, quizData) {
   if (!ENABLE_AI_SOLVER) throw new UpstreamError(403, 'ระบบตอบแบบทดสอบด้วย AI ปิดใช้งานอยู่');
   quizData ||= await getQuiz(itemId, token, session);
-  const questions = extractQuizQuestions(quizData);
+  const questions = uniqueBy(extractQuizQuestions(quizData), (question) => question.question_id);
   const answers = await solveQuizWithGemini(questions, itemId);
   const answerMap = {};
   answers.forEach((a) => {

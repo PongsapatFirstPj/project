@@ -2088,7 +2088,15 @@ async function processItemSync(btn, course, itemData, itemsPayload) {
       return { score, itemScore };
     };
 
-    const stateList = entries.map((entry) => {
+    // A question listed twice is answered and submitted once.
+    const seenIds = new Set();
+    const stateList = entries.filter((entry) => {
+      const id = entry.question_id || entry.quizid || entry.id;
+      if (!id) return true;
+      const repeated = seenIds.has(String(id));
+      seenIds.add(String(id));
+      return !repeated;
+    }).map((entry) => {
       const items = entry.choice || entry.choices || entry.option || entry.options || entry.ans || [];
       const keys = [...new Set(
         items
@@ -2484,6 +2492,8 @@ function findPrecedingIncompleteContentRows(currentRow, { allUnits = false, docu
   const rows = [...scope.querySelectorAll('.unit-item')];
   return rows.slice(0, rows.indexOf(currentRow)).filter((row) => {
     if (row.isQuiz || typeof row.executeAction !== 'function' || isRowDone(row)) return false;
+    // Rows the staggered scheduler owns are started by it alone.
+    if (row.scheduled) return false;
     if (!documentsOnly || unitList.contains(row)) return true;
     return Array.isArray(row.lessons) && row.lessons.length > 0
       && row.lessons.every((lesson) => Number(lesson.duration || 0) === 0);
@@ -3027,6 +3037,188 @@ function clearRecoveryQueue() {
   recoveryAttempts.clear();
 }
 
+// === Staggered scheduler (self-contained) ===
+// "รันวิชาที่เลือก": clips start 10 seconds apart, longest first, and overlap.
+// Documents run one at a time beside them, and so do quizzes.
+const VIDEO_GAP_MS = 10000;
+const MAX_ITEM_RETRIES = 3;
+
+// Longest first; items of unknown length keep their order at the end.
+function orderByDuration(jobs) {
+  const length = (job) => (Number(job.duration) > 0 ? Number(job.duration) : 0);
+  return [...jobs].sort((a, b) => length(b) - length(a));
+}
+
+// What to do with an item after one attempt. pending: earlier items are unfinished.
+function scheduleOutcome(outcome, error, { pending = false, isLockMessage }) {
+  if (outcome === 'done' || outcome === 'cancelled') return outcome;
+  const locked = (error?.status === 403 && isLockMessage(error.message)) || (error?.zeroProgress && pending);
+  if (locked) return 'locked';
+  if (outcome === 'cooldown' || outcome === 'transient' || error?.status === 429) return 'retry';
+  return outcome === 'review' ? 'review' : 'failed';
+}
+
+// jobs: { kind: 'video' | 'document' | 'quiz', duration, after, earlier }.
+// A job starts once every job in `after` has a result; a locked one then waits
+// for `earlier`. run(job) answers 'done', 'retry', 'locked', 'review',
+// 'cancelled' or 'failed'; each job ends with job.result set.
+async function runStaggered(jobs, {
+  run, gap, cooldown,
+  isStopped = () => false,
+  onChange = () => {},
+  now = Date.now,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  maxRetries = MAX_ITEM_RETRIES
+}) {
+  const of = (kind) => jobs.filter((job) => job.kind === kind);
+  const queues = { video: orderByDuration(of('video')), document: of('document'), quiz: of('quiz') };
+  const ready = (job) => now() >= (job.notBefore || 0) && (job.after || []).every((other) => other.result);
+  const settle = (job, answer, queue) => {
+    if (answer === 'cancelled') return;
+    if ((answer === 'retry' || answer === 'locked') && (job.retries || 0) < maxRetries) {
+      job.retries = (job.retries || 0) + 1;
+      job.notBefore = now() + cooldown(job.retries);
+      if (answer === 'locked') job.after = job.earlier || [];
+      queue.push(job);
+    } else {
+      job.result = answer === 'done' || answer === 'review' ? answer : 'failed';
+    }
+    onChange(job, answer);
+  };
+
+  const lane = async (kind) => {
+    const queue = queues[kind];
+    const running = new Set();
+    let lastStart = -Infinity;
+    while ((queue.length || running.size) && !isStopped()) {
+      const index = queue.findIndex(ready);
+      const free = index >= 0 && (kind === 'video' || !running.size);
+      const due = lastStart + gap(kind) - now();
+      if (free && due <= 0) {
+        const [job] = queue.splice(index, 1);
+        lastStart = now();
+        const task = Promise.resolve()
+          .then(() => run(job))
+          .catch(() => 'failed')
+          .then((answer) => settle(job, answer, queue))
+          .finally(() => running.delete(task));
+        running.add(task);
+        onChange(job, 'start');
+        continue;
+      }
+      await Promise.race([wait(free ? Math.min(500, due) : 500), ...running]);
+    }
+    await Promise.allSettled(running);
+  };
+  await Promise.all(Object.keys(queues).map(lane));
+}
+// === End staggered scheduler ===
+
+// Every unfinished item of the selected courses goes through one scheduler.
+async function runStaggeredCourses(orderedCourses, outcomes) {
+  const isCancelled = () => allCoursesAbortRequested || requestGuard.expired();
+  const backoff = (attempt) => paced(Math.min(120000, 30000 * 2 ** (attempt - 1)));
+  const courseJobs = new Map();
+  const jobs = [];
+
+  for (const course of orderedCourses) {
+    if (isCancelled()) return;
+    allCoursesBatchStatus.textContent = `กำลังโหลดรายการ: ${getCourseLabel(course)}`;
+    let rows;
+    for (let attempt = 0; !rows && !isCancelled(); attempt++) {
+      try {
+        rows = await loadCourseRows(course);
+        await Promise.all(rows.filter((row) => !row.isQuiz && !row.lessons).map(async (row) => {
+          try {
+            row.initializeLessons(await row.loadLessons());
+          } catch {
+            // runRow loads the lessons again and reports the reason if that fails too.
+          }
+        }));
+      } catch (error) {
+        if ((isTransientError(error) || error.status === 429) && attempt < MAX_ITEM_RETRIES) {
+          await cancellableDelay(backoff(attempt + 1), isCancelled);
+          continue;
+        }
+        outcomes.set(course, error.message || 'โหลดวิชาไม่สำเร็จ');
+        setCourseStatus(course, 'ข้าม/ผิดพลาด');
+        reportCourseError(course, outcomes.get(course));
+        break;
+      }
+    }
+    if (!rows || isCancelled()) continue;
+    const own = [];
+    for (const row of rows) {
+      if (isRowDone(row)) {
+        resolveReview(username, course, row);
+        continue;
+      }
+      // The scheduler runs this row itself, so a later clip must not start it too.
+      row.scheduled = true;
+      const earlier = [...own];
+      const kind = row.isQuiz ? 'quiz' : isVideoItem(row) ? 'video' : 'document';
+      own.push({
+        kind, course, rows, row, earlier,
+        // A quiz is only sent after the content before it, as in a normal run.
+        after: kind === 'quiz' ? earlier : [],
+        duration: (row.lessons || []).reduce((total, lesson) => total + (Number(lesson.duration) || 0), 0)
+      });
+    }
+    courseJobs.set(course, own);
+    jobs.push(...own);
+    if (!own.length) noteRunCourseDone(course);
+    setCourseStatus(course, 'รอคิว');
+  }
+
+  const finishCourse = (course) => {
+    const own = courseJobs.get(course);
+    if (outcomes.has(course) || !own.every((job) => job.result)) return;
+    const failedCount = own.filter((job) => job.result === 'failed').length;
+    outcomes.set(course, describeFailures({ failedCount }));
+    if (!failedCount) noteRunCourseDone(course);
+    setCourseStatus(course, failedCount ? 'ข้าม/ผิดพลาด' : 'เสร็จสิ้น');
+  };
+  const running = new Set();
+  const showStatus = () => {
+    if (isCancelled()) return;
+    const count = (kind) => jobs.filter((job) => job.kind === kind && !job.result && !running.has(job)).length;
+    allCoursesBatchStatus.textContent = `กำลังทำ ${running.size} รายการพร้อมกัน`
+      + `\nรอคิว: คลิป ${count('video')} · เอกสาร ${count('document')} · แบบทดสอบ ${count('quiz')}`;
+  };
+
+  await runStaggered(jobs, {
+    isStopped: isCancelled,
+    gap: (kind) => paced(kind === 'quiz' ? 1200 : VIDEO_GAP_MS),
+    cooldown: backoff,
+    run: async (job) => {
+      running.add(job);
+      setCourseStatus(job.course, 'กำลังทำ');
+      showStatus();
+      try {
+        const outcome = await runRow(job.row, job.course, { isCancelled });
+        reportCourseProgress(job.course, job.rows);
+        return scheduleOutcome(outcome, job.row.actionButton.lastError, {
+          pending: job.earlier.some((other) => !other.result),
+          isLockMessage: (message) => classify403(message) === 'prerequisite'
+        });
+      } finally {
+        running.delete(job);
+      }
+    },
+    onChange: (job, answer) => {
+      if (answer === 'start') return showStatus();
+      if (!job.result) {
+        setCourseStatus(job.course, 'กำลังรอ Retry');
+        liveActivityMonitor.logActivity('warning', getCourseId(job.course), job.row.querySelector('.unit-item-title').textContent,
+          `จะลองอีกครั้ง (${job.retries}/${MAX_ITEM_RETRIES})${answer === 'locked' ? ' หลังรายการก่อนหน้าเสร็จ' : ''}`);
+      }
+      finishCourse(job.course);
+      showStatus();
+    }
+  });
+  if (!isCancelled()) [...courseJobs.keys()].forEach(finishCourse);
+}
+
 // === ทำทุกวิชาพร้อมกัน / รันวิชาที่เลือก ===
 // An empty targetCourseIds means every course.
 async function runParallelCourses(targetCourseIds = [], options = {}) {
@@ -3046,7 +3238,7 @@ async function runParallelCourses(targetCourseIds = [], options = {}) {
     skippable: false,
     mode,
     resume,
-    run: async (orderedCourses, outcomes) => {
+    run: mode === 'selected' ? runStaggeredCourses : async (orderedCourses, outcomes) => {
       const delayed = new Set(recoveryQueueParam);
       const workerPool = { maxWorkers: concurrency, activeWorkers: 0, queue: orderedCourses.filter((course) => !delayed.has(course)) };
       const isCancelled = () => isBatchCourseCancelled(null, allCoursesAbortRequested);

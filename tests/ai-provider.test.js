@@ -10,26 +10,27 @@ const openrouterReply = (content, extra = {}) => json({ choices: [{ message: { c
 const geminiReply = () => json({ candidates: [{ content: { parts: [{ text: answer }] } }] });
 
 // Loads the service with these settings and answers every request locally.
-async function solve(env, reply) {
+async function solve(env, reply, questions = quiz) {
   const names = ['OPENROUTER_API_KEY', 'OPENROUTER_MODEL', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'ENABLE_AI_SOLVER'];
   const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   const realFetch = global.fetch;
   const { log, warn, error } = console;
   const sent = [];
+  const logs = [];
   for (const name of names) delete process.env[name];
   Object.assign(process.env, { ENABLE_AI_SOLVER: 'true' }, env);
   global.fetch = async (url, options) => {
     if (String(url).endsWith('/pic.png')) return new Response(Buffer.from('png'), { headers: { 'content-type': 'image/png' } });
     sent.push({ url: String(url), headers: options.headers, body: JSON.parse(options.body) });
-    return reply();
+    return reply(sent.length);
   };
-  console.log = console.warn = console.error = () => {};
+  console.log = console.warn = console.error = (...args) => logs.push(args.join(' '));
   delete require.cache[modulePath];
   try {
-    const result = await require(modulePath).getQuizWithAnswers(1, 'token', {}, quiz);
-    return { result, sent };
+    const result = await require(modulePath).getQuizWithAnswers(1, 'token', {}, questions);
+    return { result, sent, logs };
   } catch (failure) {
-    return { failure, sent };
+    return { failure, sent, logs };
   } finally {
     global.fetch = realFetch;
     Object.assign(console, { log, warn, error });
@@ -98,4 +99,53 @@ test('a cut-off or unreadable reply is an error, not a guess', async () => {
   assert.strictEqual(cut.failure.status, 502);
   const prose = await solve(openrouter, () => openrouterReply('I do not know'));
   assert.strictEqual(prose.failure.status, 502);
+});
+
+const blank = [
+  () => openrouterReply(''),
+  () => openrouterReply(null),
+  () => new Response('', { status: 200 }),
+  () => openrouterReply('[{"question_id":"q1"', { finish_reason: 'length' }),
+  () => openrouterReply('[{"question_id":"q1","choice_ids":["b"')
+];
+
+test('an empty, cut-off or broken reply is retried once without reasoning', async () => {
+  for (const bad of blank) {
+    const { result, failure, sent } = await solve(openrouter, (attempt) => (attempt === 1 ? bad() : openrouterReply(answer)));
+    assert.ifError(failure);
+    assert.deepStrictEqual(result.answerMap, { q1: ['b'] });
+    assert.strictEqual(sent.length, 2);
+    assert.deepStrictEqual(sent.map((request) => request.body.reasoning), [{ effort: 'low' }, { enabled: false }]);
+    assert.ok(sent.every((request) => request.body.max_tokens >= 4096));
+  }
+});
+
+test('after two bad replies the error is in Thai and the log shows what came back', async () => {
+  const { failure, sent, logs } = await solve(openrouter, () => openrouterReply('', { finish_reason: 'error' }));
+  assert.strictEqual(sent.length, 2);
+  assert.strictEqual(failure.status, 502);
+  assert.match(failure.message, /AI ไม่ได้ส่งคำตอบ/);
+  assert.doesNotMatch(failure.message, /Unexpected end/);
+  assert.ok(logs.some((line) => line.includes('HTTP 200') && line.includes('finish_reason=error') && line.includes('content=""')), logs.join('\n'));
+});
+
+test('a long unreadable reply is logged shortened', async () => {
+  const { failure, logs } = await solve(openrouter, () => openrouterReply(`ขอโทษ ${'x'.repeat(5000)} จบ`));
+  assert.match(failure.message, /อ่านคำตอบจาก AI ไม่ได้/);
+  const line = logs.find((entry) => entry.includes('finish_reason='));
+  assert.ok(line.includes('ขอโทษ') && line.includes('จบ') && line.length < 1200, String(line.length));
+});
+
+test('repeated questions and predictions are counted once', async () => {
+  const two = [quiz[0], { ...quiz[0], quizid: 'q2' }];
+  const doubled = JSON.stringify(['q1', 'q2', 'q1', 'q2'].map((id) => ({ question_id: id, choice_ids: ['b'] })));
+  const { result, failure, sent } = await solve(openrouter, () => openrouterReply(doubled), [...two, ...two]);
+  assert.ifError(failure);
+  assert.deepStrictEqual(result.answerMap, { q1: ['b'], q2: ['b'] });
+  assert.strictEqual(result.questions.length, 2);
+  const asked = sent[0].body.messages[0].content.filter((part) => part.text?.includes('Question ID:'));
+  assert.strictEqual(asked.length, 2);
+
+  const uneven = await solve(openrouter, () => openrouterReply(doubled), [two[0], two[1], two[0]]);
+  assert.deepStrictEqual(uneven.result.questions.map((question) => question.question_id), ['q1', 'q2']);
 });
