@@ -7,6 +7,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Database = require('better-sqlite3');
 
+// resetDBCache() deletes the active database file, so never point it at data/e-ed.db.
+process.env.E_ED_DB_PATH = path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'e-ed-sqlite-')), 'test.db');
+
 // Import the database service
 const db = require('../services/db');
 

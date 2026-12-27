@@ -89,7 +89,7 @@ const jobManager = {
 };
 
 // Periodic cleanup every 5 minutes
-setInterval(() => jobManager.cleanup(), 5 * 60 * 1000);
+setInterval(() => jobManager.cleanup(), 5 * 60 * 1000).unref();
 
 // Track opened upstream quiz sessions (only-item -> getQuiz, with the
 // attempt's app-no/app-time pair) per token+item+recid so the batch flow
@@ -462,9 +462,8 @@ router.post('/sync/solve/:itemId', async (req, res) => {
 
   try {
     const { recid, openid, courseid } = req.body || {};
-    // In the SQLite model, we don't cache templates. Fetch from upstream.
-    const quizData = await edClient.getQuiz(itemId, token, { recid, openid, courseid });
-    const result = await edClient.getQuizWithAnswers(itemId, token, { recid, openid, courseid }, quizData);
+    // Fetches the quiz itself, after checking that the solver is enabled.
+    const result = await edClient.getQuizWithAnswers(itemId, token, { recid, openid, courseid });
     return res.status(200).json(result);
   } catch (error) {
     console.error(`[/api/sync/solve/${itemId}] HTTP ${error.status || 502}: ${error.message}`);

@@ -3,15 +3,18 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f3f6fb">
-    <title>e-ed · รายวิชาของฉัน</title>
+    <meta name="theme-color" content="#ffffff">
+    <title>รายวิชาของฉัน | e-ed</title>
     <meta name="robots" content="noindex, nofollow">
-    <link rel="stylesheet" href="/style.css?v=20261218-monitor">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chonburi&family=IBM+Plex+Sans+Thai+Looped:wght@400;600&display=swap">
+    <link rel="stylesheet" href="/style.css?v=20261227-restore">
     <script src="/app.js" defer></script>
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="e-ed หน้าหลัก"><span class="brand-mark" aria-hidden="true">e</span><span>e-ed<span class="brand-period">.</span></span></a>
+      <a class="brand" href="/" aria-label="e-ed หน้าหลัก"><span class="brand-mark" aria-hidden="true">e</span><span>e-ed</span></a>
       <div class="topbar-actions">
         <span class="topbar-note">พื้นที่การเรียนรู้ของคุณ</span>
         <button id="manage-accounts-open" class="button button-quiet" type="button">จัดการหลายบัญชี (Dashboard)</button>
@@ -27,30 +30,29 @@
 
       <section id="login-screen" class="screen login-screen" aria-labelledby="login-title">
         <div class="login-copy">
-          <p class="eyebrow"><span class="eyebrow-line"></span> LEARNING PORTAL</p>
-          <h1 id="login-title">เรียนรู้ในแบบ<br><em>ที่เป็นคุณ</em></h1>
-          <p class="intro">เข้าสู่ระบบเพื่อดูรายวิชาและเตรียมพร้อมสำหรับภาคเรียนนี้</p>
-          <div class="semester-note"><span class="semester-icon" aria-hidden="true">✳</span><span><strong>ภาคเรียนที่ 2</strong><br>ปีการศึกษา 2569</span></div>
+          <h1 id="login-title">เปิดสมุด<br>แล้วเรียนต่อ</h1>
+          <p class="intro">เข้าสู่ระบบเพื่อดูรายวิชาและความคืบหน้าของคุณ</p>
+          <div class="semester-note"><span><strong>ภาคเรียนที่ 2</strong><br>ปีการศึกษา 2569</span></div>
         </div>
         <form id="login-form" class="panel login-panel" method="post">
-          <div class="panel-heading"><p class="eyebrow">ยินดีต้อนรับกลับ</p><h2>เข้าสู่ระบบ</h2><p>ใช้บัญชี e-ed ของคุณเพื่อดำเนินการต่อ</p></div>
+          <div class="panel-heading"><h2>เข้าสู่ระบบ</h2><p>ใช้บัญชี e-ed ของคุณเพื่อดำเนินการต่อ</p></div>
           <label for="username">ชื่อผู้ใช้</label>
           <input id="username" name="username" autocomplete="username" required>
           <label for="password">รหัสผ่าน</label>
           <input id="password" name="password" type="password" autocomplete="current-password" required>
           <p id="login-message" class="message" role="alert" aria-live="polite" hidden></p>
-          <button id="login-button" class="button button-primary" type="submit"><span>เข้าสู่ระบบ</span><span aria-hidden="true">→</span></button>
-          <p class="secure-note"><span aria-hidden="true">●</span> บัญชีที่บันทึกใน Dashboard จะเข้ารหัสก่อนจัดเก็บ</p>
+          <button id="login-button" class="button button-primary" type="submit"><span>เข้าสู่ระบบ</span></button>
+          <p class="secure-note">บัญชีที่บันทึกใน Dashboard จะเข้ารหัสก่อนจัดเก็บ</p>
         </form>
       </section>
 
       <section id="courses-screen" class="screen courses-screen" aria-labelledby="courses-title" hidden>
         <div class="courses-heading">
-          <div><p class="eyebrow"><span class="eyebrow-line"></span> YOUR LEARNING</p><h1 id="courses-title">รายวิชาของฉัน</h1><p class="intro">วิชาที่พร้อมให้คุณเริ่มเรียนในเทอมนี้</p></div>
+          <div><h1 id="courses-title">รายวิชาของฉัน</h1><p class="intro">วิชาที่พร้อมให้คุณเริ่มเรียนในเทอมนี้</p></div>
           <div class="courses-heading-actions">
             <div id="learner-greeting" class="learner-greeting" aria-label="สวัสดี คุณ"></div>
             <div id="video-target-selector" class="video-target-selector">
-              <label for="video-target-percent" class="video-target-label">วิดีโอหมายถึง:</label>
+              <label for="video-target-percent" class="video-target-label">เป้าหมายการดูวิดีโอ</label>
               <select id="video-target-percent" class="video-target-select">
                 <option value="60" selected>ผ่านเกณฑ์ขั้นต่ำ (60%)</option>
                 <option value="100">ดูจบครบเต็ม (100%)</option>
@@ -60,10 +62,10 @@
             <button id="run-parallel-courses-btn" class="button button-quiet" type="button">ทำทุกวิชาพร้อมกัน</button>
             <button id="skip-current-course-btn" class="button button-quiet" type="button" hidden>ข้ามวิชานี้</button>
             <button id="stop-all-courses-btn" class="button button-quiet" type="button" hidden>หยุดทั้งหมด</button>
-            <button id="logout-button" class="button button-quiet" type="button">ออกจากระบบ <span aria-hidden="true">↗</span></button>
+            <button id="logout-button" class="button button-quiet" type="button">ออกจากระบบ</button>
           </div>
         </div>
-        <div class="term-banner"><span class="term-symbol" aria-hidden="true">✳</span><div><span class="term-label">กำลังแสดงรายวิชา</span><strong>ภาคเรียนที่ 2 <span>·</span> ปีการศึกษา 2569</strong></div></div>
+        <div class="term-banner"><div><span class="term-label">กำลังแสดงรายวิชา</span><strong>ภาคเรียนที่ 2 ปีการศึกษา 2569</strong></div></div>
         <div id="courses-refresh-status" class="courses-refresh-status" role="status" aria-live="polite" hidden></div>
         <div id="all-courses-batch-status" class="all-courses-batch-status" role="status" aria-live="polite" hidden></div>
         
@@ -87,7 +89,7 @@
       <!-- Live Activity Monitor Screen -->
       <section id="activity-screen" class="screen activity-screen" aria-labelledby="activity-title" hidden>
         <div class="activity-heading">
-          <div><p class="eyebrow"><span class="eyebrow-line"></span> LIVE MONITOR</p><h1 id="activity-title">สถานะการทำงานสด</h1><p class="intro">ติดตามความก้าวหน้าของวิชาและกิจกรรมใน real-time</p></div>
+          <div><h1 id="activity-title">สถานะการทำงานสด</h1><p class="intro">ติดตามความก้าวหน้าของวิชาและกิจกรรมแบบเรียลไทม์</p></div>
         </div>
 
         <!-- Summary KPI Row -->
@@ -127,7 +129,7 @@
         <!-- Live Event Log Feed -->
         <div id="activity-log" class="activity-log" aria-live="polite">
           <div class="activity-log-header">
-            <h2>Log Event</h2>
+            <h2>บันทึกกิจกรรม</h2>
             <div class="activity-log-controls">
               <div class="activity-log-filters">
                 <button class="activity-filter-button active" data-filter="all">ทั้งหมด</button>
@@ -154,7 +156,6 @@
             <button id="course-logout-button" class="button button-quiet" type="button">ออกจากระบบ</button>
           </div>
         </div>
-        <p class="eyebrow"><span class="eyebrow-line"></span> COURSE CONTENT</p>
         <h1 id="course-title"></h1>
         <p id="course-code-heading" class="course-code-heading"></p>
         <section class="progress-summary" aria-labelledby="progress-title">

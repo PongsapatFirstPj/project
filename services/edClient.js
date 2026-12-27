@@ -773,7 +773,7 @@ async function solveQuizWithGemini(questions, itemId) {
 }
 
 async function getQuizWithAnswers(itemId, token, session, quizData) {
-  if (!ENABLE_AI_SOLVER) throw new UpstreamError(403, 'AI quiz solver is disabled');
+  if (!ENABLE_AI_SOLVER) throw new UpstreamError(403, 'ระบบตอบแบบทดสอบด้วย AI ปิดใช้งานอยู่');
   quizData ||= await getQuiz(itemId, token, session);
   const questions = extractQuizQuestions(quizData);
   const answers = await solveQuizWithGemini(questions, itemId);
