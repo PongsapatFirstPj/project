@@ -40,7 +40,7 @@ test('file name uses the course code without characters a file cannot have', () 
   assert.strictEqual(progressCardFileName('', '7'), '7_progress.png');
 });
 
-test('avatar route only requests e-ed avatars, sharpest width first', async (t) => {
+test('avatar route only requests e-ed avatars, at width 50', async (t) => {
   process.env.E_ED_DB_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'e-ed-card-')), 'card.db');
   process.env.UPSTREAM_BASE = 'https://e-ed.e-tech.ac.th';
   const express = require('express');
@@ -74,15 +74,15 @@ test('avatar route only requests e-ed avatars, sharpest width first', async (t) 
   assert.strictEqual(image.headers.get('content-type'), 'image/jpeg');
   assert.deepStrictEqual([...new Uint8Array(await image.arrayBuffer())], [255, 216, 255, 217]);
   assert.strictEqual(upstream.length, 1, 'one request: no session handshake');
-  assert.strictEqual(upstream[0].url, 'https://e-ed.e-tech.ac.th/api/avatar/6800000000001?width=120');
+  assert.strictEqual(upstream[0].url, 'https://e-ed.e-tech.ac.th/api/avatar/6800000000001?width=50');
   assert.ok(!upstream[0].headers.includes('authorization') && !upstream[0].headers.includes('cookie'), 'sends no credentials');
   assert.ok(logs.some((line) => ['userId=6800000000001', upstream[0].url, 'status=200', 'content-type=image/jpeg']
     .every((part) => line.includes(part))), logs.join('\n'));
 
   upstream.length = 0;
-  reply = (url) => (url.endsWith('width=120') ? new Response('', { status: 500 }) : jpeg());
-  assert.strictEqual((await get('1')).status, 200);
-  assert.deepStrictEqual(upstream.map((r) => r.url.split('?')[1]), ['width=120', 'width=50']);
+  reply = () => new Response('', { status: 500 });
+  assert.strictEqual((await get('1')).status, 404);
+  assert.strictEqual(upstream.length, 1, 'a failed photo is not requested again');
 
   reply = () => new Response('<svg/>', { headers: { 'content-type': 'image/svg+xml' } });
   assert.strictEqual((await get('1')).status, 404, 'scripts-capable images are refused');
