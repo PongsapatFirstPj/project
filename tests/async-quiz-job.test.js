@@ -105,7 +105,7 @@ test('POST /sync/record returns 202 immediately; job finishes in background with
   assert.equal(sendAnswerCalls, callsBefore + 1);
 });
 
-test('POST /sync/batch returns 202 + job; polled result is the sendAnswer response', { timeout: 20000 }, async () => {
+test('POST /sync/batch returns 200 with result immediately (no job polling needed)', { timeout: 20000 }, async () => {
   sendAnswerDelayMs = 500;
   const res = await fetch(`${baseUrl}/api/sync/batch/954261`, {
     method: 'POST',
@@ -116,12 +116,10 @@ test('POST /sync/batch returns 202 + job; polled result is the sendAnswer respon
     })
   });
   const body = await res.json();
-  assert.equal(res.status, 202, `expected 202, got ${res.status}: ${JSON.stringify(body)}`);
-  assert.equal(body.status, 'running');
-
-  const done = await pollJob(body.jobId);
-  assert.equal(done.body.status, 'done');
-  assert.equal(done.body.result.score, 10);
+  assert.equal(res.status, 200, `expected 200, got ${res.status}: ${JSON.stringify(body)}`);
+  assert.equal(body.found, true);
+  assert.equal(body.complete, true);
+  assert.equal(body.data.score, 10);
   sendAnswerDelayMs = 0;
 });
 

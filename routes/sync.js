@@ -588,6 +588,50 @@ router.post('/sync/record/:itemId', async (req, res) => {
   }
 });
 
+router.post('/sync/save-solution/:itemId', async (req, res) => {
+  const token = tokenFromRequest(req);
+  const itemId = req.params.itemId;
+  if (!token || !/^\d+$/.test(String(itemId || ''))) {
+    return res.status(400).json({ error: 'ข้อมูลรายการหรือการเข้าสู่ระบบไม่ถูกต้อง' });
+  }
+
+  try {
+    const payload = req.body || {};
+    
+    // Validate required fields for quiz solution
+    if (!payload.recid || !payload.openid || !payload.courseid || !payload.ans) {
+      return res.status(400).json({ error: 'ข้อมูลคำตอบไม่ครบถ้วน: ต้องมี recid, openid, courseid, และ ans' });
+    }
+    
+    // Validate ans array structure
+    if (!Array.isArray(payload.ans) || !payload.ans.length) {
+      return res.status(400).json({ error: 'ans ต้องเป็น array ที่มีข้อมูลคำตอบอย่างน้อย 1 รายการ' });
+    }
+    
+    // Validate and normalize answers
+    try {
+      const normalizedAns = db.normalizeAnsEntries(payload.ans);
+      const totalQuestions = normalizedAns.length;
+      
+      // Save to SQLite
+      const saved = db.saveQuizSolution(itemId, payload.courseid, normalizedAns, totalQuestions);
+      
+      return res.status(200).json({
+        ok: true,
+        saved: true,
+        itemid: saved.itemid,
+        courseid: saved.courseid,
+        answerCount: saved.totalQuestions,
+        message: 'บันทึกคำตอบลงฐานข้อมูลแล้ว'
+      });
+    } catch (ansError) {
+      return res.status(400).json({ error: `รูปแบบคำตอบไม่ถูกต้อง: ${ansError.message}` });
+    }
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
 router.post('/sync/batch/:itemId', async (req, res) => {
   const token = tokenFromRequest(req);
   const itemId = req.params.itemId;
@@ -599,41 +643,63 @@ router.post('/sync/batch/:itemId', async (req, res) => {
   if (interval == null) return;
   try {
     const payload = req.body || {};
-    // Estimate the dwell the background job will wait (fresh session: full
-    // dwell; reused session: only what is left) for the 202 response.
+    
+    // First check if we have saved answers in SQLite
+    const savedSolution = db.loadQuizSolution(itemId, payload.courseid);
+    if (savedSolution) {
+      // Use saved answers instead of AI processing
+      const sendPayload = normalizeAnswerPayload({
+        recid: payload.recid,
+        openid: payload.openid,
+        courseid: payload.courseid,
+        ans: savedSolution.ansJson,
+        is_learn: true
+      }, itemId);
+      
+      const data = await sendQuizAnswerWithInterval(itemId, sendPayload, token, interval, null);
+      
+      return res.status(200).json({
+        found: true,
+        complete: data && typeof data === 'object' && (
+          data.pass === true || (data.score != null && data.full_score != null && Number(data.score) === Number(data.full_score))
+        ),
+        data,
+        usedSavedAnswers: true,
+        savedAnswerCount: savedSolution.totalQuestions
+      });
+    }
+    
+    // Fallback to AI processing if no saved answers
     const existing = payload?.recid != null
       ? quizSessions.get(quizSessionKey(token, itemId, String(payload.recid)))
       : null;
     const waitMs = existing && Date.now() - existing.startedAt < QUIZ_SESSION_TTL_MS
       ? Math.max(0, requiredDwellMs(payload) - (Date.now() - existing.startedAt))
       : requiredDwellMs(payload);
-    // Async job (same contract as /sync/record): upstream rejects with 403
-    // "ใจเย็น ค่อย ๆ ทบทวนข้อสอบก่อน" when the review pace between session
-    // open and sendAnswer is too short, so the wait still happens — in the
-    // background. Hill-climbing probes reuse the active session and its
-    // app-no/app-time headers, so only the remaining pace (if any) is waited.
-    const job = startQuizJob(itemId, waitMs, async () => {
-      const entry = await ensureQuizSession(itemId, token, payload);
-      if (entry) {
-        const remainingMs = requiredDwellMs(payload) - (Date.now() - entry.startedAt);
-        if (remainingMs > 0) await sleep(remainingMs);
-      }
-      // delayMs is a local pacing hint, not part of the upstream contract;
-      // send the exact browser payload types.
-      const { delayMs: _delayMs, ...rawPayload } = payload;
-      const sendPayload = normalizeAnswerPayload(rawPayload, itemId);
-      const data = await sendQuizAnswerWithInterval(itemId, sendPayload, token, interval, entry?.session);
-      // HTTP 200 reached on a freshly opened attempt: report completion
-      // progress once per attempt (never before submit, never on probes).
-      if (entry?.fresh) await reportLearnProgress(itemId, sendPayload, entry.startedAt, token);
-      // In the SQLite model, we don't cache full records in sync_records. The quiz_solutions table
-      // already contains the verified answers.
-      return data;
-    });
-    return res.status(202).json({
-      jobId: job.jobId,
-      status: 'running',
-      waitSeconds: Math.ceil(waitMs / 1000)
+    
+    // Execute the job immediately and wait for it to complete
+    const entry = await ensureQuizSession(itemId, token, payload);
+    if (entry) {
+      const remainingMs = requiredDwellMs(payload) - (Date.now() - entry.startedAt);
+      if (remainingMs > 0) await sleep(remainingMs);
+    }
+    // delayMs is a local pacing hint, not part of the upstream contract;
+    // send the exact browser payload types.
+    const { delayMs: _delayMs, ...rawPayload } = payload;
+    const sendPayload = normalizeAnswerPayload(rawPayload, itemId);
+    const data = await sendQuizAnswerWithInterval(itemId, sendPayload, token, interval, entry?.session);
+    // HTTP 200 reached on a freshly opened attempt: report completion
+    // progress once per attempt (never before submit, never on probes).
+    if (entry?.fresh) await reportLearnProgress(itemId, sendPayload, entry.startedAt, token);
+    // In the SQLite model, we don't cache full records in sync_records. The quiz_solutions table
+    // already contains the verified answers.
+    return res.status(200).json({
+      found: true,
+      complete: data && typeof data === 'object' && (
+        data.pass === true || (data.score != null && data.full_score != null && Number(data.score) === Number(data.full_score))
+      ),
+      data,
+      usedSavedAnswers: false
     });
   } catch (error) {
     return res.status(error.status || 502).json({ error: error.message });

@@ -12,6 +12,7 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || '';
+const OPENROUTER_MODELS = process.env.OPENROUTER_MODELS || OPENROUTER_MODEL;
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 // OpenRouter wins when both of its settings are present; otherwise Gemini.
 const USE_OPENROUTER = Boolean(OPENROUTER_API_KEY && OPENROUTER_MODEL);
@@ -21,6 +22,9 @@ const AI_KEY_CONFIGURED = Boolean(USE_OPENROUTER || GEMINI_API_KEY);
 const ENABLE_AI_SOLVER = String(process.env.ENABLE_AI_SOLVER || 'false').trim().toLowerCase() === 'true';
 const ENABLE_FALLBACK = String(process.env.ENABLE_FALLBACK ?? 'true').trim().toLowerCase() === 'true';
 const QUIZ_PROBE_DELAY_MS = Math.max(0, Number(process.env.QUIZ_PROBE_DELAY_MS) || 700);
+
+// Parse fallback model list into array (if comma-separated in env)
+const OPENROUTER_MODEL_LIST = OPENROUTER_MODELS.split(',').map(m => m.trim()).filter(m => m);
 
 class UpstreamError extends Error {
   constructor(status, message) {
@@ -734,34 +738,77 @@ async function callOpenRouter(parts, itemId) {
     : { type: 'text', text: part.text }));
   content.push({ type: 'text', text: '\n\nReply with a JSON array only, one object per question: [{"question_id":"...","choice_ids":["..."]}]' });
 
-  let problem;
-  // Thinking shares the output budget, so the second try turns it off.
-  for (const reasoning of [{ effort: 'low' }, { enabled: false }]) {
-    const response = await fetch(OPENROUTER_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: OPENROUTER_MODEL, messages: [{ role: 'user', content }], temperature: 0.1, max_tokens: 16384, reasoning }),
-      signal: AbortSignal.timeout(120000)
-    });
-    const raw = await response.text();
-    let body = null;
-    try { body = JSON.parse(raw); } catch { /* logged below */ }
-    if (!response.ok || body?.error) {
-      const upstream = response.ok ? Number(body.error.code) || 502 : response.status;
-      const message = `OpenRouter ${upstream}: ${body?.error?.message || 'request failed'}`;
-      console.error(`[OpenRouter item ${itemId}] ${message}`);
-      // The page reads 401 as a lost e-ed login and 403 as a locked quiz.
-      throw new UpstreamError([401, 402, 403].includes(upstream) ? 502 : upstream, message);
+  let lastError;
+  let triedModels = [];
+  
+  // Try each model in the fallback list
+  for (const model of OPENROUTER_MODEL_LIST) {
+    if (!model) continue;
+    
+    triedModels.push(model);
+    let problem;
+    
+    // Thinking shares the output budget, so the second try turns it off.
+    for (const reasoning of [{ effort: 'low' }, { enabled: false }]) {
+      const startTime = Date.now();
+      const response = await fetch(OPENROUTER_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, messages: [{ role: 'user', content }], temperature: 0.1, max_tokens: 4096, reasoning }),
+        signal: AbortSignal.timeout(60000)
+      });
+      const elapsed = Date.now() - startTime;
+      const raw = await response.text();
+      let body = null;
+      try { body = JSON.parse(raw); } catch { /* logged below */ }
+      if (!response.ok || body?.error) {
+        const upstream = response.ok ? Number(body.error.code) || 502 : response.status;
+        const message = `OpenRouter ${upstream}: ${body?.error?.message || 'request failed'}`;
+        console.error(`[OpenRouter item ${itemId}] ${message} (model: ${model}, elapsed: ${elapsed}ms)`);
+        // Log timeout events specifically
+        if (elapsed >= 59000 || response.status === 502) {
+          console.error(`[OpenRouter item ${itemId}] Timeout detected - model: ${model}, elapsed: ${elapsed}ms, status: ${response.status}`);
+        }
+        
+        // If this is a timeout and we have more models to try, continue to next model
+        if (elapsed >= 59000 && OPENROUTER_MODEL_LIST.length > 1) {
+          console.error(`[OpenRouter item ${itemId}] Trying next model in fallback list...`);
+          break; // Break out of reasoning loop, continue with next model
+        }
+        
+        // The page reads 401 as a lost e-ed login and 403 as a locked quiz.
+        if ([401, 402, 403].includes(upstream)) {
+          throw new UpstreamError(502, message);
+        }
+        
+        lastError = new UpstreamError(upstream, message);
+        continue; // Try next reasoning attempt
+      }
+      
+      const choice = body?.choices?.[0];
+      const text = choice?.message?.content;
+      const answers = choice?.finish_reason === 'length' ? null : readAnswers(text);
+      if (answers) {
+        console.log(`[OpenRouter item ${itemId}] Successfully got answers from model: ${model}`);
+        return answers;
+      }
+      problem = replyProblem(text, choice?.finish_reason);
+      // A reply that is not the expected JSON at all is shown as it arrived.
+      logBadReply('OpenRouter', itemId, response.status, choice?.finish_reason, body ? text : raw);
     }
-    const choice = body?.choices?.[0];
-    const text = choice?.message?.content;
-    const answers = choice?.finish_reason === 'length' ? null : readAnswers(text);
-    if (answers) return answers;
-    problem = replyProblem(text, choice?.finish_reason);
-    // A reply that is not the expected JSON at all is shown as it arrived.
-    logBadReply('OpenRouter', itemId, response.status, choice?.finish_reason, body ? text : raw);
+    
+    // If we tried both reasoning attempts for this model and it failed, try next model
+    if (OPENROUTER_MODEL_LIST.length > 1) {
+      console.error(`[OpenRouter item ${itemId}] Model ${model} failed, trying next model...`);
+      continue;
+    }
   }
-  throw new UpstreamError(502, `${problem} (ลองแล้ว 2 ครั้ง)`);
+  
+  // If we get here, all models failed
+  if (lastError) {
+    throw lastError;
+  }
+  throw new UpstreamError(502, `อ่านคำตอบจาก AI ไม่ได้ (ลองแล้ว ${triedModels.length} โมเดลแล้ว: ${triedModels.join(', ')})`);
 }
 
 // Keeps the first item for each key, in the original order.

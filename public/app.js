@@ -773,18 +773,27 @@ customPayloadSubmit.addEventListener('click', async () => {
 
   const isHeartbeat = parsed.lessonid !== undefined && parsed.lessonid !== null;
   let endpoint = '/api/heartbeat';
+  let useSaveEndpoint = false;
+  
   if (!isHeartbeat) {
     const itemId = Number(parsed.itemid);
     if (!Number.isInteger(itemId) || itemId <= 0) {
       customPayloadResponse.textContent = 'itemid must be a positive number.';
       return;
     }
-    endpoint = `/api/sync/batch/${encodeURIComponent(itemId)}`;
+    
+    // Check if this looks like a quiz solution payload
+    if (parsed.recid && parsed.openid && parsed.courseid && parsed.ans) {
+      endpoint = `/api/sync/save-solution/${encodeURIComponent(itemId)}`;
+      useSaveEndpoint = true;
+    } else {
+      endpoint = `/api/sync/batch/${encodeURIComponent(itemId)}`;
+    }
   }
 
   customPayloadSubmit.disabled = true;
-  customPayloadSubmit.textContent = 'กำลังยิง API...';
-  customPayloadResponse.textContent = 'กำลังส่งคำขอ…';
+  customPayloadSubmit.textContent = useSaveEndpoint ? 'กำลังบันทึกคำตอบ...' : 'กำลังยิง API...';
+  customPayloadResponse.textContent = useSaveEndpoint ? 'กำลังส่งคำขอเพื่อบันทึก...' : 'กำลังส่งคำขอ…';
   try {
     const response = await apiFetch(endpoint, {
       method: 'POST',
@@ -797,14 +806,30 @@ customPayloadSubmit.addEventListener('click', async () => {
     const raw = await response.text();
     let data;
     try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
-    customPayloadResponse.textContent = `HTTP ${response.status}\n${typeof data === 'string' ? data : JSON.stringify(data, null, 4)}`;
+    
+    if (useSaveEndpoint && response.ok && data?.saved) {
+      // Success - show saved confirmation
+      customPayloadResponse.textContent = `HTTP ${response.status}\nบันทึกคำตอบสำเร็จ!\n\n${typeof data === 'string' ? data : JSON.stringify(data, null, 4)}`;
+      
+      // Refresh course data to show the saved answers
+      if (parsed.courseid && parsed.recid) {
+        progressCache.delete(`${parsed.courseid}:${parsed.recid}`);
+        await Promise.all([
+          loadCourseProgress(parsed.courseid, parsed.recid),
+          loadCourseItems(parsed.courseid, parsed.recid)
+        ]);
+      }
+    } else {
+      // Original behavior for non-save endpoints
+      customPayloadResponse.textContent = `HTTP ${response.status}\n${typeof data === 'string' ? data : JSON.stringify(data, null, 4)}`;
 
-    if (response.ok && parsed.courseid && parsed.recid) {
-      progressCache.delete(`${parsed.courseid}:${parsed.recid}`);
-      await Promise.all([
-        loadCourseProgress(parsed.courseid, parsed.recid),
-        loadCourseItems(parsed.courseid, parsed.recid)
-      ]);
+      if (response.ok && parsed.courseid && parsed.recid) {
+        progressCache.delete(`${parsed.courseid}:${parsed.recid}`);
+        await Promise.all([
+          loadCourseProgress(parsed.courseid, parsed.recid),
+          loadCourseItems(parsed.courseid, parsed.recid)
+        ]);
+      }
     }
   } catch (error) {
     customPayloadResponse.textContent = error.message || 'ส่งคำขอไม่สำเร็จ';
@@ -3628,12 +3653,33 @@ async function runRow(row, course, { isCancelled = () => false } = {}) {
   if (!result?.cancelled) {
     if (result === true) resolveReview(owner, course, row);
     else {
-      enqueueReview(owner, course, row, {
-        title,
-        type: itemType,
-        reason: reason || result?.reason || (result?.status === 403 ? 'e-ed ให้รอก่อน' : 'ทำไม่สำเร็จ'),
-        status: result?.status ?? btn.lastError?.status ?? null
-      });
+      // Check if this is a 502 timeout and would exceed retry cap
+      const is502Timeout = (result?.status === 502 || btn.lastError?.status === 502) && 
+                          (!result?.status && btn.lastError?.message?.includes('timeout'));
+      const currentQueue = loadReviewQueue();
+      const existingItem = currentQueue.find(item => 
+        item.username === owner && 
+        item.courseId === getCourseId(course) && 
+        item.itemId === getRowItemId(row)
+      );
+      const currentAttempts = existingItem?.attempts || 0;
+      
+      // Only enqueue if not a 502 timeout that would exceed 3 attempts
+      if (!is502Timeout || currentAttempts < 2) { // < 2 because we increment in upsertReview
+        enqueueReview(owner, course, row, {
+          title,
+          type: itemType,
+          reason: reason || result?.reason || (result?.status === 403 ? 'e-ed ให้รอก่อน' : 'ทำไม่สำเร็จ'),
+          status: result?.status ?? btn.lastError?.status ?? null
+        });
+        
+        // Log if we skipped retrying due to 502 timeout cap
+        if (is502Timeout && currentAttempts >= 2) {
+          log('error', `Skip retry for 502 timeout (attempts: ${currentAttempts + 1}/3 max)`);
+        }
+      } else {
+        log('error', `Skip retry for 502 timeout (attempts: ${currentAttempts + 1}/3 max)`);
+      }
     }
   }
   if (result === true) {

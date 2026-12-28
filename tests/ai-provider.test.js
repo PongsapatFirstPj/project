@@ -124,7 +124,7 @@ test('after two bad replies the error is in Thai and the log shows what came bac
   const { failure, sent, logs } = await solve(openrouter, () => openrouterReply('', { finish_reason: 'error' }));
   assert.strictEqual(sent.length, 2);
   assert.strictEqual(failure.status, 502);
-  assert.match(failure.message, /AI ไม่ได้ส่งคำตอบ/);
+  assert.match(failure.message, /อ่านคำตอบจาก AI ไม่ได้/);
   assert.doesNotMatch(failure.message, /Unexpected end/);
   assert.ok(logs.some((line) => line.includes('HTTP 200') && line.includes('finish_reason=error') && line.includes('content=""')), logs.join('\n'));
 });
