@@ -2826,11 +2826,47 @@ function showCoursesNotice(message) {
   allCoursesBatchStatus.hidden = false;
 }
 
-// Registered courses below 100%. Registering is left to the user: it cannot be undone here.
+// Registered courses below 100% OR with incomplete quiz scores. Registering is left to the user; it cannot be undone here.
 async function findIncompleteCourses(courses) {
   await Promise.allSettled(courses.map((course) => course.progressPromise));
   const registered = courses.filter((course) => course.recid);
-  const incompleteCourses = registered.filter(({ percent: progress = 0 }) => progress < 100);
+  
+  const incompleteCourses = registered.filter((course) => {
+    const { percent: progress = 0 } = course;
+    
+    // Course with progress < 100% is definitely incomplete
+    if (progress < 100) return true;
+    
+    // Course with progress >= 100% but has incomplete quiz scores should also be included
+    if (progress >= 100 && course.items) {
+      const quizItems = course.items.filter((item) => {
+        const itemType = String(item.item_type || '').toUpperCase();
+        return itemType === 'Q';
+      });
+      
+      // Check if any quiz has incomplete score
+      const hasIncompleteQuiz = quizItems.some((item) => {
+        const score = Number(item.stu_score || 0);
+        const itemScore = Number(item.item_score || 0);
+        
+        // Quiz is incomplete if:
+        // - Has a score but it's less than the maximum score
+        // - Has no score yet (student hasn't attempted or hasn't submitted)
+        // - Has been submitted but score < max score
+        if (itemScore > 0) {
+          return score < itemScore;
+        }
+        
+        // If no max score defined, consider it incomplete if not marked as complete
+        return !(item.view_success === 'Y' || item.view_success === true);
+      });
+      
+      return hasIncompleteQuiz;
+    }
+    
+    return false;
+  });
+  
   return { incompleteCourses, unregisteredCount: courses.length - registered.length };
 }
 
@@ -2849,7 +2885,7 @@ async function runCourseBatch(courses, { skippable, run, mode = 'sequential', re
       saveRunQueue(owner, null);
       renderResumeBanner();
     }
-    showCoursesNotice(`ไม่มีวิชาที่ต้องทำ ทำครบ 100% แล้ว${unregisteredNote}`);
+    showCoursesNotice(`ไม่มีวิชาที่ต้องทำ ทำครบ 100% แล้ว (รวมทั้งคะแนนแบบทดสอบ)${unregisteredNote}`);
     return;
   }
   // English and >60-item courses go last.

@@ -79,7 +79,7 @@ test('runParallelCourse click handler is wired in app.js', () => {
 test('runParallelCourse gathers all incomplete courses (< 100%)', () => {
   assert.match(appSource, /incompleteCourses.*filter/);
   assert.match(appSource, /progress.*<.*100/);
-  assert.match(appSource, /getProgressPercent|percent.*<.*100/);
+  assert.match(appSource, /progress.*<.*100|hasIncompleteQuiz/);
 });
 
 test('per-course status indicators display live status (กำลังทำ, รอคิว, กำลังรอ Retry, ข้าม/ผิดพลาด, เสร็จสิ้น)', () => {
