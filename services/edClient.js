@@ -1123,6 +1123,27 @@ async function getQuizWithAnswers(itemId, token, session, quizData) {
   if (!ENABLE_AI_SOLVER) throw new UpstreamError(403, 'ระบบตอบแบบทดสอบด้วย AI ปิดใช้งานอยู่');
   quizData ||= await getQuiz(itemId, token, session);
   const questions = uniqueBy(extractQuizQuestions(quizData), (question) => question.question_id);
+
+  // Check SQLite for saved answers first
+  const courseid = session?.courseid;
+  const savedAnswers = getQuizAnswers(itemId, courseid);
+  if (savedAnswers && savedAnswers.length === questions.length) {
+    console.log(`[${AI_PROVIDER} item ${itemId}] Using saved answers from SQLite (courseid: ${courseid})`);
+    const answerMap = {};
+    savedAnswers.forEach((a) => {
+      const qId = String(a.question_id);
+      let ids = a.choice_ids || a.choice_id;
+      if (!Array.isArray(ids)) {
+        ids = ids != null ? [String(ids)] : [];
+      } else {
+        ids = ids.map(String);
+      }
+      answerMap[qId] = ids;
+    });
+    return { answerMap, questions };
+  }
+
+  // No saved answers - use AI solver
   const answers = await solveQuizWithGemini(questions, itemId);
   const answerMap = {};
   answers.forEach((a) => {
@@ -1149,7 +1170,7 @@ function kvSaveCachedPair(promptText, optionText) {
 
 // Fetch answers from quiz_solutions table
 function getQuizAnswers(itemId, courseid) {
-  const solution = db.loadQuizSolution(itemId);
+  const solution = db.loadQuizSolution(itemId, courseid);
   if (!solution) return null;
   return solution.ansJson;
 }

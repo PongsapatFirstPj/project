@@ -239,9 +239,17 @@ function loadQuizSolution(itemId, courseid) {
   if (courseid !== undefined) {
     positiveInteger(courseid, 'courseid');
   }
-  const row = ensureDB()
-    .prepare('SELECT itemid, courseid, ans_json, total_questions, is_verified, updated_at FROM quiz_solutions WHERE itemid = ? AND is_verified = 1')
-    .get(itemid);
+
+  let query = 'SELECT itemid, courseid, ans_json, total_questions, is_verified, updated_at FROM quiz_solutions WHERE itemid = ? AND is_verified = 1';
+  const params = [itemid];
+
+  // If courseid is provided, add it to the WHERE clause
+  if (courseid !== undefined) {
+    query += ' AND courseid = ?';
+    params.push(courseid);
+  }
+
+  const row = ensureDB().prepare(query).get(...params);
   if (!row) return null;
   let ansJson;
   try {
