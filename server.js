@@ -12,6 +12,17 @@ const syncRoutes = require('./routes/sync');
 const edClient = require('./services/edClient');
 
 const app = express();
+
+// Health check endpoint - no auth required for UptimeRobot
+app.get('/health', (req, res) => {
+  res.json({
+    ok: true,
+    uptime: process.uptime(),
+    activeJobs: 0, // Will be updated by job manager
+    timestamp: new Date().toISOString()
+  });
+});
+
 const siteUsername = process.env.SITE_USERNAME;
 const sitePassword = process.env.SITE_PASSWORD;
 
@@ -48,16 +59,6 @@ app.use('/api', accountsRoutes);
 app.use('/api', avatarRoutes);
 app.use('/api', courseRoutes);
 app.use('/api', syncRoutes);
-
-// Health check endpoint - no auth required for UptimeRobot
-app.get('/health', (req, res) => {
-  res.json({
-    ok: true,
-    uptime: process.uptime(),
-    activeJobs: 0, // Will be updated by job manager
-    timestamp: new Date().toISOString()
-  });
-});
 
 app.use(express.static(path.join(__dirname, 'public')));
 
