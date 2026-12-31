@@ -1653,13 +1653,26 @@ function renderCourses(data) {
 
 async function loadProgress(courseId, recid, value, track, bar) {
   try {
-    const data = await fetchProgress(courseId, recid);
-    const percent = Number(data.learn_percent);
+    const progressData = await fetchProgress(courseId, recid);
+    const percent = Number(progressData.learn_percent);
     if (!Number.isFinite(percent)) throw new Error('ไม่พบข้อมูลเปอร์เซ็นต์');
     const display = Math.max(0, Math.min(100, percent));
     value.textContent = `${Math.round(display)}%`;
     bar.style.width = `${display}%`;
     track.setAttribute('aria-valuenow', String(Math.round(display)));
+
+    // Load course items to check for incomplete quiz scores
+    try {
+      const itemsData = await fetchCourseItems(courseId, recid);
+      const items = itemEntries(itemsData);
+      if (items && items.length) {
+        course.items = items;
+      }
+    } catch {
+      // If item loading fails, continue without items
+      // This is acceptable - we'll just not check quiz scores
+    }
+
     return display;
   } catch {
     value.textContent = 'โหลดไม่สำเร็จ';
