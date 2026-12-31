@@ -59,14 +59,14 @@ async function findIncompleteCourses(courses) {
     // Course with progress >= 100% but has incomplete quiz scores should also be included
     if (progress >= 100 && course.items) {
       const quizItems = course.items.filter((item) => {
-        const itemType = String(item.item_type || '').toUpperCase();
+        const itemType = String(item.item_type || item.lesson_type || '').toUpperCase();
         return itemType === 'Q';
       });
 
       // Check if any quiz has incomplete score
       const hasIncompleteQuiz = quizItems.some((item) => {
-        const score = Number(item.stu_score || 0);
-        const itemScore = Number(item.item_score || 0);
+        const score = Number(item.stu_score || item.student_score || 0);
+        const itemScore = Number(item.item_score || item.max_score || 0);
 
         // Quiz is incomplete if:
         // - Has a score but it's less than the maximum score
@@ -225,5 +225,71 @@ test('Mixed courses: some at 100% with incomplete quizzes, some with videos only
   assert.ok(
     incompleteCourses.some((c) => c.courseId === 'C109'),
     'Course C109 (100% with incomplete quiz) should be included'
+  );
+});
+
+test('Regression: Course 1018 (35/35 progress, 65/80 score) should be included', async () => {
+  // Simulate course 1018: 35/35 items completed (100% progress), but quiz score is 65/80 (81%)
+  const course1018 = {
+    courseId: '1018',
+    recid: '12345',
+    percent: 100,
+    progressPromise: Promise.resolve(100),
+    items: [
+      { itemid: 1, item_type: 'Q', view_success: 'Y', stu_score: 65, item_score: 80 },
+      { itemid: 2, item_type: 'Q', view_success: 'Y', stu_score: 80, item_score: 80 },
+      { itemid: 3, item_type: 'Q', view_success: 'Y', stu_score: 75, item_score: 80 },
+      // ... 32 more quiz items with various scores
+    ]
+  };
+
+  const { incompleteCourses } = await findIncompleteCourses([course1018]);
+
+  // Course 1018 should be included because it has quiz scores < 100%
+  assert.ok(
+    incompleteCourses.some((c) => c.courseId === '1018'),
+    'Course 1018 (100% progress but 65/80 quiz score) should be included'
+  );
+});
+
+test('Regression: Course with normalized score fields (student_score, max_score)', async () => {
+  const courseWithNormalizedFields = {
+    courseId: 'C110',
+    recid: '55555',
+    percent: 100,
+    progressPromise: Promise.resolve(100),
+    items: [
+      { itemid: 1, item_type: 'Q', view_success: 'Y', student_score: 75, max_score: 100 },
+      { itemid: 2, item_type: 'Q', view_success: 'Y', student_score: 100, max_score: 100 },
+    ]
+  };
+
+  const { incompleteCourses } = await findIncompleteCourses([courseWithNormalizedFields]);
+
+  // Course should be included because first quiz has score < max_score
+  assert.ok(
+    incompleteCourses.some((c) => c.courseId === 'C110'),
+    'Course C110 (100% progress but 75/100 score) should be included'
+  );
+});
+
+test('Regression: Course with missing score fields should be included', async () => {
+  const courseWithMissingFields = {
+    courseId: 'C111',
+    recid: '66666',
+    percent: 100,
+    progressPromise: Promise.resolve(100),
+    items: [
+      { itemid: 1, item_type: 'Q', view_success: 'N' },
+      { itemid: 2, item_type: 'Q', view_success: 'Y', stu_score: null, item_score: undefined },
+    ]
+  };
+
+  const { incompleteCourses } = await findIncompleteCourses([courseWithMissingFields]);
+
+  // Course should be included because quizzes are not complete
+  assert.ok(
+    incompleteCourses.some((c) => c.courseId === 'C111'),
+    'Course C111 (100% progress with incomplete quizzes) should be included'
   );
 });

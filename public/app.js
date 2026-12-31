@@ -1639,7 +1639,7 @@ function renderCourses(data) {
     card.append(checkboxLabel, hero, details);
     list.append(card);
     if (courseId && recid) {
-      course.progressPromise = loadProgress(courseId, recid, progressValue, progressTrack, progressBar)
+      course.progressPromise = loadProgress(course, progressValue, progressTrack, progressBar)
         .then((percent) => {
           course.percent = percent;
           applyCourseFilter();
@@ -1651,7 +1651,8 @@ function renderCourses(data) {
   applyCourseFilter();
 }
 
-async function loadProgress(courseId, recid, value, track, bar) {
+async function loadProgress(course, value, track, bar) {
+  const { courseId, recid } = course;
   try {
     const progressData = await fetchProgress(courseId, recid);
     const percent = Number(progressData.learn_percent);
@@ -1668,7 +1669,8 @@ async function loadProgress(courseId, recid, value, track, bar) {
       if (items && items.length) {
         course.items = items;
       }
-    } catch {
+    } catch (error) {
+      console.warn(`Failed to load items for course ${courseId}:`, error);
       // If item loading fails, continue without items
       // This is acceptable - we'll just not check quiz scores
     }
@@ -2841,27 +2843,28 @@ function showCoursesNotice(message) {
 
 // Registered courses below 100% OR with incomplete quiz scores. Registering is left to the user; it cannot be undone here.
 async function findIncompleteCourses(courses) {
+  // Wait for all progress promises to resolve (this loads items)
   await Promise.allSettled(courses.map((course) => course.progressPromise));
   const registered = courses.filter((course) => course.recid);
-  
+
   const incompleteCourses = registered.filter((course) => {
     const { percent: progress = 0 } = course;
-    
+
     // Course with progress < 100% is definitely incomplete
     if (progress < 100) return true;
-    
+
     // Course with progress >= 100% but has incomplete quiz scores should also be included
     if (progress >= 100 && course.items) {
       const quizItems = course.items.filter((item) => {
-        const itemType = String(item.item_type || '').toUpperCase();
+        const itemType = String(item.item_type || item.lesson_type || '').toUpperCase();
         return itemType === 'Q';
       });
-      
+
       // Check if any quiz has incomplete score
       const hasIncompleteQuiz = quizItems.some((item) => {
-        const score = Number(item.stu_score || 0);
-        const itemScore = Number(item.item_score || 0);
-        
+        const score = Number(item.stu_score || item.student_score || 0);
+        const itemScore = Number(item.item_score || item.max_score || 0);
+
         // Quiz is incomplete if:
         // - Has a score but it's less than the maximum score
         // - Has no score yet (student hasn't attempted or hasn't submitted)
@@ -2869,17 +2872,17 @@ async function findIncompleteCourses(courses) {
         if (itemScore > 0) {
           return score < itemScore;
         }
-        
+
         // If no max score defined, consider it incomplete if not marked as complete
         return !(item.view_success === 'Y' || item.view_success === true);
       });
-      
+
       return hasIncompleteQuiz;
     }
-    
+
     return false;
   });
-  
+
   return { incompleteCourses, unregisteredCount: courses.length - registered.length };
 }
 
